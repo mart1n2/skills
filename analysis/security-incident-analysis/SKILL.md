@@ -82,7 +82,7 @@ bash "$SKILL_DIR/scripts/intake.sh" "$TX" "$VICTIM" "$CHAIN" "$WORKSPACE"
 # Any RPC/JSON/hash mismatch exits nonzero and leaves no partial evidence.
 ```
 
-Raw `tx.json`, `receipt.json`, and `block.json` are the immutable evidence base. The intake script refuses to overwrite them; read from the saved copies. See `references/incident-methodology.md § 0`.
+Raw `tx.json`, `receipt.json`, and `block.json` are the immutable evidence base: the RPC payload, unwrapped where the installed `cast` adds its JSON envelope, so the files have one shape across Foundry versions. The intake script refuses to overwrite them; read from the saved copies. See `references/incident-methodology.md § 0`.
 
 ---
 
