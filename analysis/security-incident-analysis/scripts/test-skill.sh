@@ -39,6 +39,15 @@ set -u
 
 cmd="${1:-}"; shift || true
 first="${1:-}"
+# MOCK_CAST_ENVELOPE=1 wraps a payload as newer cast does; =error prints an
+# error envelope and still exits zero.
+emit() {
+  case "${MOCK_CAST_ENVELOPE:-}" in
+    1) printf '{"schema_version":1,"success":true,"data":%s,"errors":[],"warnings":[]}\n' "$1" ;;
+    error) printf '{"schema_version":1,"success":false,"data":null,"errors":[{"level":"error","code":"cast.error","message":"not found"}],"warnings":[]}\n' ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
 rpc=""; block=""
 args="$*"
 set -- $args
@@ -76,7 +85,7 @@ case "$cmd" in
   tx)
     tx="$first"
     case "$rpc" in *archive.invalid*) ;; *) exit 1 ;; esac
-    printf '{"hash":"%s","blockNumber":"0x64","from":"0x1111111111111111111111111111111111111111","to":"0x2222222222222222222222222222222222222222"}\n' "$tx"
+    emit "$(printf '{"hash":"%s","blockNumber":"0x64","from":"0x1111111111111111111111111111111111111111","to":"0x2222222222222222222222222222222222222222"}' "$tx")"
     ;;
   receipt)
     tx="$first"
@@ -85,7 +94,7 @@ case "$cmd" in
     ;;
   block)
     case "$rpc" in *archive.invalid*) ;; *) exit 1 ;; esac
-    printf '{"number":"0x64","hash":"0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","timestamp":"0x5f5e100"}\n'
+    emit '{"number":"0x64","hash":"0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","timestamp":"0x5f5e100"}'
     ;;
   call)
     case "$rpc" in *archive.invalid*) ;; *) exit 1 ;; esac
@@ -211,6 +220,36 @@ QUERY_RPC='https://archive.invalid/?a=1&b=2'
   fi
   test ! -e "$TMP_ROOT/intake-fail/evidence/tx.json"
   test ! -e "$TMP_ROOT/intake-fail/evidence/receipt.json"
+)
+
+# Newer cast wraps the --json output of tx and block in an envelope and leaves
+# receipt bare. Intake accepts both and stores the payload in one shape.
+(
+  export PATH="$MOCK_BIN:$PATH" HOME="$TMP_ROOT/home" RPC_URL="$QUERY_RPC" MOCK_CAST_ENVELOPE=1
+  ws="$TMP_ROOT/intake-envelope"
+  bash "$SKILL_DIR/scripts/intake.sh" "$TX" "$VICTIM" ethereum "$ws" >/dev/null
+  for artifact in tx receipt block; do
+    diff <(jq -S . "$TMP_ROOT/preflight-explicit/evidence/$artifact.json") \
+      <(jq -S . "$ws/evidence/$artifact.json") >/dev/null
+  done
+  ! ls -A "$ws/evidence" | grep -q '^\.'
+  source "$ws/run.env"
+  test "$BLOCK" = 100
+  test "$EXPLOIT_TS" = 100000000
+  test "$TX_STATUS" = "0x1"
+)
+
+# An error envelope is a failure even when cast exits zero.
+(
+  export PATH="$MOCK_BIN:$PATH" HOME="$TMP_ROOT/home" RPC_URL="$QUERY_RPC" MOCK_CAST_ENVELOPE=error
+  ws="$TMP_ROOT/intake-envelope-error"
+  if bash "$SKILL_DIR/scripts/intake.sh" "$TX" "$VICTIM" ethereum "$ws" >/dev/null 2>&1; then
+    echo "intake accepted an error envelope" >&2
+    exit 1
+  fi
+  test ! -e "$ws/evidence/tx.json"
+  test ! -e "$ws/run.env"
+  ! ls -A "$ws/evidence" | grep -q '^\.'
 )
 
 # Drain bisection and loss reconciliation both fail closed on RPC errors.

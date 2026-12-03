@@ -18,6 +18,18 @@ emit_env() {
 is_uint() {
   case "$1" in ""|*[!0-9]*) return 1 ;; *) return 0 ;; esac
 }
+# Newer cast wraps the --json output of some commands in an envelope
+# {"schema_version","success","data","errors","warnings"}; other commands and
+# older cast print the payload bare. Evidence keeps the payload, in one shape.
+unwrap_cast_json() {
+  jq -e 'type == "object" and (.schema_version | type == "number") and (.success | type == "boolean") and has("data")' \
+    "$1" >/dev/null 2>&1 || return 0
+  jq -e '.success == true and (.data | type == "object")' "$1" >/dev/null 2>&1 || return 1
+  UNWRAP_TMP="$(mktemp "$EVIDENCE_DIR/.unwrap.json.XXXXXX")" || return 1
+  jq -c '.data' "$1" > "$UNWRAP_TMP" || return 1
+  mv "$UNWRAP_TMP" "$1" || return 1
+  UNWRAP_TMP=""
+}
 
 # shellcheck disable=SC1091
 [ -f "$SCRIPT_DIR/load-env.sh" ] && . "$SCRIPT_DIR/load-env.sh"
@@ -34,8 +46,8 @@ HEAD="$(cast block-number --rpc-url "$RPC_URL" 2>/dev/null)" || fail "could not 
 is_uint "$HEAD" || fail "invalid chain head from RPC: ${HEAD:-<empty>}"
 NOW_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-TX_TMP=""; RECEIPT_TMP=""; BLOCK_TMP=""; RUN_TMP=""
-cleanup() { rm -f "$TX_TMP" "$RECEIPT_TMP" "$BLOCK_TMP" "$RUN_TMP"; }
+TX_TMP=""; RECEIPT_TMP=""; BLOCK_TMP=""; RUN_TMP=""; UNWRAP_TMP=""
+cleanup() { rm -f "$TX_TMP" "$RECEIPT_TMP" "$BLOCK_TMP" "$RUN_TMP" "$UNWRAP_TMP"; }
 trap cleanup EXIT HUP INT TERM
 RUN_TMP="$(mktemp "$WORKSPACE/.run.env.XXXXXX")"
 
@@ -53,8 +65,10 @@ if [ "$TX" != "-" ]; then
 
   cast tx "$TX" --rpc-url "$RPC_URL" --json > "$TX_TMP" 2>/dev/null \
     || fail "cast tx failed for $TX"
+  unwrap_cast_json "$TX_TMP" || fail "cast tx returned an error for $TX"
   cast receipt "$TX" --rpc-url "$RPC_URL" --json > "$RECEIPT_TMP" 2>/dev/null \
     || fail "cast receipt failed for $TX"
+  unwrap_cast_json "$RECEIPT_TMP" || fail "cast receipt returned an error for $TX"
   jq -e 'type == "object" and (.hash | type == "string") and (.blockNumber != null)' \
     "$TX_TMP" >/dev/null 2>&1 || fail "transaction response is incomplete or invalid JSON"
   jq -e 'type == "object" and (.transactionHash | type == "string") and (.status != null)' \
@@ -74,6 +88,7 @@ if [ "$TX" != "-" ]; then
 
   cast block "$BLOCK" --rpc-url "$RPC_URL" --json > "$BLOCK_TMP" 2>/dev/null \
     || fail "cast block failed for block $BLOCK"
+  unwrap_cast_json "$BLOCK_TMP" || fail "cast block returned an error for block $BLOCK"
   jq -e 'type == "object" and (.hash | type == "string") and (.timestamp != null)' \
     "$BLOCK_TMP" >/dev/null 2>&1 || fail "block response is incomplete or invalid JSON"
 
