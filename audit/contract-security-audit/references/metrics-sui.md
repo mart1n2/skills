@@ -285,6 +285,26 @@ shapes but is not itself a custody flaw.
   authorization promised by the design. Sharing by itself is not the issue.
   Optional test shape: Pattern U1.
 
+### 5.1 Incidents added 2026-12 (DefiLlama record, post-mortems not read)
+
+Search leads; verify each against its primary post-mortem. Two are on other
+Move chains and are listed for the oracle pattern only, not as Sui semantics.
+
+- **Full Sail** (Sui, loss not stated) — automated vaults lost funds on
+  abnormal Switchboard data; the protocol's cross-check against pool prices
+  did not stop it and the interaction is undisclosed ([SUI-G16/G17], § 2.11).
+- **Virtue $894K** (IOTA Move) — the oracle network's attestation design let
+  an attacker replace the signing keys of all production oracles and submit
+  arbitrary prices, first inflating collateral to mint, then crashing it to
+  liquidate healthy positions into a pool the attacker had funded. Who can
+  rotate an oracle's signers is part of the oracle (§ 2.11).
+- **Solido Cash $900K** (Supra Move) — a stale feed fell back to a near-par
+  value while the asset traded far above it. A fallback price is a price:
+  test what it lets a borrower mint (§ 2.11).
+- **BlueMove DEX $529K** (Sui) — pools drained through either an LP
+  double-mint introduced by an upgrade or an overflow in legacy AMM code;
+  the cause was not settled in the record ([SUI-G12/G13], [SUI-G14/G15]).
+
 ---
 
 ## 6. Aptos-specific differences (brief)
@@ -302,4 +322,4 @@ Optional build, test, proof, and harness techniques live in `playbook-sui.md §�
 
 **References:** [Sui docs](https://docs.sui.io/) · [Move Book](https://move-book.com/).
 
-**Status:** production pattern catalog for Sui; Aptos content is comparative only and does not constitute a native Aptos audit workflow. The Move post-mortem record is younger than EVM's; re-evaluate § 2 quarterly as the exploit catalogue develops.
+**Status:** production pattern catalog for Sui; Aptos content is comparative only and does not constitute a native Aptos audit workflow. The Move post-mortem record is younger than EVM's. **Brought up to:** 2026-12-16 from the DefiLlama hacks dataset (https://defillama.com/hacks); to bring it further up to date, run `scripts/refresh-hacks.sh 2026-12-16`. There is no schedule.

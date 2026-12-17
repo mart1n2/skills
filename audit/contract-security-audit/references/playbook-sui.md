@@ -338,6 +338,50 @@ Use any useful manual or automated technique. Common Sui tools include:
 
 **Build artifacts:** `sui move test` runs `#[test]` modules in-process; `sui move build` produces the package for publishing or analysis. These are optional verification inputs.
 
+### 4.1 Protocol changes to check against the pinned target
+
+Brought up to 2026-12-17 from the Sui release notes, which were readable
+back to release 1.84 (November 2026); the latest mainnet release then was
+1.86.1 at protocol version 147. The notes give no activation epochs, so
+confirm what is active at the pinned protocol version.
+
+- **Time without a `Clock` argument.** From protocol 141,
+  `sui::clock::borrow()` returns the Clock inside a function that never
+  received it as an input. A function's signature no longer shows whether it
+  depends on time: search bodies, not parameters.
+- **Value outside `Coin` objects.** Address balances are live on mainnet
+  (enabled at protocol 125, by the enabling change's own title). A package
+  that reasons only about `Coin<T>` objects it was handed may miss value held
+  or withdrawn as a balance; a transaction is limited to 1024 accumulator
+  events (protocol 142). See `metrics-sui.md` § 2.6.
+- **Coin regulation.** The release notes add a `coin_regulation` module, a
+  `ComplianceCap`, and a `FreezeList` system object at `0xcf`, with freezes
+  and pauses enforced during execution and the legacy deny list no longer
+  consulted for migrated coin types. The notes disagree on whether this is
+  produced on mainnet yet. Where a protocol holds a regulated coin, a frozen
+  address or a paused type is a third-party action to test against every
+  exit and recovery path.
+- **Abort instead of `false`.** `groth16::verify_groth16_proof` aborts on a
+  prepared key of the wrong shape, and `secp256r1_ecrecover` aborts on an
+  out-of-range signature; SEC1 compact secp256r1 keys are rejected. A caller
+  that branched on the boolean now reverts: check what that blocks.
+- **The compiler no longer reports ID leak errors** (the check is disabled on
+  mainnet). Do not lean on that check for an object-identity argument.
+- **Signatures and fees.** ML-DSA-65 account signatures are enabled from
+  protocol 145, standalone and in multisig. Each `Publish` or `Upgrade`
+  command is charged 1 SUI plus a per-module and per-dependency amount
+  (protocol 143).
+- **Not on mainnet per the notes:** forwarding addresses (devnet), transaction
+  expiry by timestamp (devnet), seizure withdrawals from a frozen address.
+- **Tooling:** `sui::clock` test helpers are deprecated in favour of
+  `test_scenario::set_clock_timestamp` and `increment_clock_timestamp`.
+- **Not established in this update:** party-object semantics in Move, PTB
+  changes, package upgrade-compatibility rules, and anything before release
+  1.84.
+
+Sources: [Sui release notes](https://docs.sui.io/references/release-notes),
+[MystenLabs/sui releases](https://github.com/MystenLabs/sui/releases).
+
 ---
 
 ## 5. Source acquisition (Phase 1, Sui)

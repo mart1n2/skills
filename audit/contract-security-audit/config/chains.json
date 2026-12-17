@@ -251,6 +251,24 @@
     "aliases": ["suimainnet"],
     "is_l2": false
   },
+  "stellar": {
+    "chain_class": "soroban",
+    "rpc_url_env": "STELLAR_RPC_URL",
+    "rpc_url_default": null,
+    "cluster": "mainnet",
+    "network_passphrase": "Public Global Stellar Network ; September 2015",
+    "explorer_url": "https://stellar.expert",
+    "explorer_type": "stellar-expert",
+    "source_note": "No verified-source API and no public mainnet RPC run by the foundation: set STELLAR_RPC_URL to a provider. Fetch the deployed code with `stellar contract fetch --id <C...>`, bind the target by WASM hash at a ledger sequence, and compare with a rebuild or a SEP-55 build attestation. See playbook-stellar.md § 5.",
+    "metrics_file": "metrics-stellar.md",
+    "playbook_file": "playbook-stellar.md",
+    "poc_templates_dir": "templates/stellar",
+    "aliases": [
+      "soroban",
+      "stellar-mainnet"
+    ],
+    "is_l2": false
+  },
   "aptos": {
     "chain_class": "move",
     "production_supported": false,
@@ -259,8 +277,8 @@
     "cluster": "mainnet",
     "explorer_url": "https://explorer.aptoslabs.com",
     "explorer_type": "aptos",
-    "source_note": "UNSUPPORTED for production audit by this skill. Aptos is account/resource-centric, not Sui object-centric. Comparative notes exist in metrics-sui.md § 6, but chain-native semantic guidance plus source/deployment-identity and evidence-fidelity support are needed before claiming production coverage. No particular Atlas, model, PoC, or harness format is required.",
-    "metrics_file": "metrics-sui.md",
+    "source_note": "No bundled native reference. Aptos is account/resource-centric, not Sui object-centric, so the Sui playbook and catalog are not applied to it. Audit with init-workspace.sh --model none: chain semantics from Aptos primary documentation and source, proofs in the Aptos toolchain, and the missing catalog recorded as a coverage limitation. Comparative notes in metrics-sui.md § 6 are background only.",
+    "metrics_file": null,
     "playbook_file": null,
     "poc_templates_dir": null,
     "aliases": [],

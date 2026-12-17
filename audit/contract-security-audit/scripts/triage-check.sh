@@ -335,6 +335,11 @@ validate_deployed_identity_format() {
     fi
 
     case "$deployed_chain" in
+        no-native-format)
+            if is_unset "$deployed_ids" || is_non_substantive "$deployed_ids"; then
+                fail "$WORKSPACE/target-lock.md: CONFIRMED-DEPLOYED identity requires the chain's own deployment identifier"
+            fi
+            ;;
         solana)
             if ! printf '%s\n' "$deployed_ids" | grep -Eq '(^|[^1-9A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{32,44}([^1-9A-HJ-NP-Za-km-z]|$)'; then
                 fail "$WORKSPACE/target-lock.md: CONFIRMED-DEPLOYED Solana identity requires a base58 program ID"
@@ -342,6 +347,15 @@ validate_deployed_identity_format() {
             if [ -n "$deployed_hash" ] && \
                ! printf '%s\n' "$deployed_hash" | grep -Eq '(^|[^[:alnum:]])((0x)?[0-9a-fA-F]{64}|[1-9A-HJ-NP-Za-km-z]{32,64})([^[:alnum:]]|$)'; then
                 fail "$WORKSPACE/target-lock.md: recorded Solana deployed binary/package digest is not structured"
+            fi
+            ;;
+        stellar)
+            if ! printf '%s\n' "$deployed_ids" | grep -Eq '(^|[^A-Z2-7])C[A-Z2-7]{55}([^A-Z2-7]|$)'; then
+                fail "$WORKSPACE/target-lock.md: CONFIRMED-DEPLOYED Stellar identity requires a contract ID (56-character strkey starting with C)"
+            fi
+            if [ -n "$deployed_hash" ] && \
+               ! printf '%s\n' "$deployed_hash" | grep -Eq '(^|[^[:xdigit:]])(0x)?[0-9a-fA-F]{64}([^[:xdigit:]]|$)'; then
+                fail "$WORKSPACE/target-lock.md: recorded Stellar WASM hash is not a 32-byte hash"
             fi
             ;;
         sui)
@@ -569,7 +583,7 @@ for relative in \
         unsafe_structure=1
     fi
 done
-for relative in orientation.md model.md poc atlas; do
+for relative in orientation.md model.md poc atlas agents; do
     if [ -e "$WORKSPACE/$relative" ] && workspace_path_has_symlink "$relative"; then
         fail "$WORKSPACE/$relative: optional workspace path must not traverse a symlink"
         unsafe_structure=1
@@ -633,6 +647,14 @@ if [ "$MODE" = "final" ]; then
 
     TARGET_PROTOCOL="$(table_field_value "$WORKSPACE/target-lock.md" "Protocol")"
     TARGET_CHAIN="$(table_field_value "$WORKSPACE/target-lock.md" "Chain")"
+    # Identifier shapes belong to an execution model. A workspace created with
+    # no native reference (README "Execution model: none") is not judged by
+    # another model's address or hash format; workspaces without that line
+    # keep the checks they always had.
+    FORMAT_CHAIN="$TARGET_CHAIN"
+    if [ -f "$WORKSPACE/README.md" ] && grep -Eq '^- Execution model: none( |$)' "$WORKSPACE/README.md"; then
+        FORMAT_CHAIN="no-native-format"
+    fi
     TARGET_SOURCE_REPOSITORY="$(table_field_value "$WORKSPACE/target-lock.md" "Source repository / package")"
     TARGET_SOURCE_REVISION="$(table_field_value "$WORKSPACE/target-lock.md" "Source revision")"
     TARGET_DEPLOYMENT="$(table_field_value "$WORKSPACE/target-lock.md" "Deployment / program / package IDs")"
@@ -949,6 +971,252 @@ $target_path
             }
         ' "$WORKSPACE/coverage.md"; then
             fail "$WORKSPACE/coverage.md: operational flows validation failed"
+        fi
+    fi
+    # Entry reconciliation: coverage measured against a list the audit did
+    # not choose. Validated when the workspace has the table or a generated
+    # entries.txt. The checker cannot judge whether an entry was examined well,
+    # only that every listed entry is accounted for and that unexamined ones
+    # are not hidden behind an all-COVERED table.
+    has_entry_table=0
+    if grep -Eq '^##[[:space:]]+Entry Reconciliation[[:space:]]*$' "$WORKSPACE/coverage.md"; then
+        has_entry_table=1
+    fi
+    if [ "$has_entry_table" -eq 0 ] && [ -f "$WORKSPACE/entries.txt" ]; then
+        fail "$WORKSPACE/coverage.md: entries.txt exists but coverage.md has no '## Entry Reconciliation' table; hint: paste the rows entry-inventory.sh printed and set each status"
+    fi
+    if [ "$has_entry_table" -eq 1 ]; then
+        entry_list="$WORKSPACE/entries.txt"
+        [ -f "$entry_list" ] || entry_list=/dev/null
+        if ! awk -F '|' -v list_file="$entry_list" '
+            function trim(value) {
+                sub(/^[ \t]+/, "", value)
+                sub(/[ \t]+$/, "", value)
+                return value
+            }
+            function invalid(value, lower) {
+                lower = tolower(trim(value))
+                return lower == "" || lower == "?" ||
+                       lower ~ /^(tbd|unknown)([[:space:]:-]|$)/ ||
+                       lower ~ /^(n\/a|none)([[:space:]:-]|$)/ ||
+                       lower ~ /<[a-z][^<>]*>/
+            }
+            FILENAME == list_file {
+                line = trim($0)
+                if (line != "" && line !~ /^#/) listed[line] = 1
+                next
+            }
+            /^##[[:space:]]+Method-Defined Security Coverage[[:space:]]*$/ { in_method = 1; in_entries = 0; next }
+            /^##[[:space:]]+Entry Reconciliation[[:space:]]*$/ { in_entries = 1; in_method = 0; next }
+            /^##[[:space:]]/ { in_method = 0; in_entries = 0 }
+            in_method && /^\|/ {
+                status = trim($3)
+                if (status == "PARTIAL" || status == "OPEN") limited++
+            }
+            in_entries && /^\|/ {
+                entry = trim($2)
+                status = trim($3)
+                note = trim($4)
+                if (entry ~ /^Entry([[:space:]]|$)/ || entry ~ /^-+$/) next
+                rows++
+                if (status !~ /^(EXAMINED|UNEXAMINED|EXCLUDED|NOT-APPLICABLE)$/) {
+                    printf "entry %s has invalid status %s; use EXAMINED, UNEXAMINED, EXCLUDED or NOT-APPLICABLE\n", entry, status > "/dev/stderr"
+                    errors++
+                }
+                if (invalid(entry) || invalid(note)) {
+                    printf "entry %s requires its coverage row or the reason it was not examined (none, N/A and TBD are not accepted)\n", entry > "/dev/stderr"
+                    errors++
+                }
+                if (status == "UNEXAMINED") unexamined++
+                if (entry ~ /(\.|::)\*$/) {
+                    prefixes[substr(entry, 1, length(entry) - 1)] = 1
+                } else {
+                    seen[entry] = 1
+                }
+            }
+            END {
+                if (rows == 0) {
+                    print "entry reconciliation table requires at least one row; hint: run entry-inventory.sh, or keep one NOT-APPLICABLE row with the reason" > "/dev/stderr"
+                    errors++
+                }
+                for (entry in listed) {
+                    if (entry in seen) continue
+                    matched = 0
+                    for (prefix in prefixes) {
+                        if (index(entry, prefix) == 1) { matched = 1; break }
+                    }
+                    if (!matched) {
+                        missing++
+                        if (missing <= 10) printf "entries.txt lists %s but no row accounts for it\n", entry > "/dev/stderr"
+                    }
+                }
+                if (missing > 10) printf "... and %d more entries without a row\n", missing - 10 > "/dev/stderr"
+                if (missing) {
+                    print "hint: one row per entry, or a Contract.* / module::* row for a group examined or left out together" > "/dev/stderr"
+                    errors++
+                }
+                if (unexamined && !limited) {
+                    printf "%d entries are UNEXAMINED while no method-defined coverage row is PARTIAL or OPEN; a surface with unexamined entries is PARTIAL\n", unexamined > "/dev/stderr"
+                    errors++
+                }
+                if (errors) exit 1
+            }
+        ' "$entry_list" "$WORKSPACE/coverage.md"; then
+            fail "$WORKSPACE/coverage.md: entry reconciliation validation failed"
+        fi
+    fi
+    # Coverage rules of 2026-12, for workspaces whose coverage.md carries the
+    # "Coverage rules: 2026-12" line (written by init-workspace from then on;
+    # older workspaces keep the checks they had):
+    #  - a COVERED row points at something a reviewer can open or re-run: a
+    #    test, a log or evidence path, or a file:line derivation. Candidate or
+    #    finding IDs evidence the defect found, not the rest of the surface.
+    #  - every recorded lead has a final disposition (Leads table).
+    #  - every limitation, blind spot and open lead of a prior review of the
+    #    target is taken up (Carried From Prior Reviews table).
+    if grep -Eq '^>?[[:space:]]*Coverage rules:[[:space:]]*2026-12' "$WORKSPACE/coverage.md"; then
+        for required_heading in "Operational Flows" "Entry Reconciliation" "Leads" "Carried From Prior Reviews"; do
+            if ! grep -Eq "^##[[:space:]]+$required_heading[[:space:]]*\$" "$WORKSPACE/coverage.md"; then
+                fail "$WORKSPACE/coverage.md: the '## $required_heading' table is required by the 2026-12 coverage rules; hint: restore it from init-workspace.sh, or keep one NOT-APPLICABLE row with the reason"
+            fi
+        done
+        known_candidates=","
+        for cf in "$WORKSPACE/triage/candidates"/C-*.md; do
+            [ -f "$cf" ] || continue
+            known_candidates="$known_candidates$(basename "$cf" .md),"
+        done
+        known_findings=","
+        while IFS= read -r fid; do
+            [ -n "$fid" ] || continue
+            known_findings="$known_findings$fid,"
+        done < <(awk '/^##[[:space:]]+F-[0-9]+([[:space:]]|$)/ { print $2 }' "$WORKSPACE/findings.md")
+        if ! awk -F '|' \
+            -v known_candidates="$known_candidates" \
+            -v known_findings="$known_findings" '
+            function trim(value) {
+                sub(/^[ \t]+/, "", value)
+                sub(/[ \t]+$/, "", value)
+                return value
+            }
+            function invalid(value, lower) {
+                lower = tolower(trim(value))
+                return lower == "" || lower == "?" ||
+                       lower ~ /^(tbd|unknown)([[:space:]:-]|$)/ ||
+                       lower ~ /^(n\/a|none)([[:space:]:-]|$)/ ||
+                       lower ~ /<[a-z][^<>]*>/
+            }
+            function has_placeholder(value, lower) {
+                lower = tolower(trim(value))
+                return lower ~ /(^|[[:space:]])(tbd|unknown|\?)([[:space:]:-]|$)/ ||
+                       lower ~ /<[a-z][^<>]*>/
+            }
+            function pointer(value) {
+                return value ~ /(^|[^A-Za-z0-9_])(evidence|poc|triage|tmp|agents|reports)\/[A-Za-z0-9_.\/-]+/ ||
+                       value ~ /(^|[^A-Za-z0-9_])tests?\/[A-Za-z0-9_.\/-]*\.[A-Za-z][A-Za-z0-9]*([^A-Za-z0-9]|$)/ ||
+                       value ~ /(^|[^A-Za-z0-9_])[A-Za-z0-9_.-]+\.(t\.sol|log)([^A-Za-z0-9]|$)/ ||
+                       value ~ /(^|[^A-Za-z0-9_])test[A-Za-z0-9_]*[A-Z_][A-Za-z0-9_]+/ ||
+                       value ~ /[A-Za-z0-9_-]+\.[A-Za-z][A-Za-z0-9]*:[0-9]+/
+            }
+            /^##[[:space:]]/ {
+                section = $0
+                sub(/^##[[:space:]]+/, "", section)
+                sub(/[[:space:]]+$/, "", section)
+                next
+            }
+            !/^\|/ { next }
+            section == "Method-Defined Security Coverage" {
+                surface = trim($2); status = trim($3); evidence = trim($4)
+                if (surface == "" || surface == "Coverage obligation / surface" || surface ~ /^:?-+:?$/) next
+                if (status == "COVERED" && !pointer(evidence)) {
+                    printf "COVERED surface %s cites nothing a reviewer can open or re-run; hint: name the test and log, an evidence or agents/ path, or a file:line derivation for the no-issue part of the surface, or make the row PARTIAL (reading alone, a bare source filename, or only defect IDs do not cover the rest)\n", surface > "/dev/stderr"
+                    errors++
+                }
+            }
+            section == "Leads" {
+                lead = trim($2); observation = trim($3); raised = trim($4); disposition = trim($5); reason = trim($6)
+                if (lead ~ /^ID([[:space:]]|$)/ || lead ~ /^:?-+:?$/) next
+                lead_rows++
+                if (NF != 7) {
+                    printf "lead %s row must have 5 columns (found %d)\n", (lead == "" ? "<blank>" : lead), NF - 2 > "/dev/stderr"
+                    errors++
+                    next
+                }
+                if (invalid(lead)) {
+                    printf "lead row has missing or placeholder ID: %s\n", (lead == "" ? "<blank>" : lead) > "/dev/stderr"
+                    errors++
+                } else {
+                    lead_seen[lead]++
+                    if (lead_seen[lead] > 1) {
+                        printf "lead %s appears more than once\n", lead > "/dev/stderr"
+                        errors++
+                    }
+                }
+                if (disposition !~ /^(PROMOTED|CLOSED|JOINED|DUPLICATE|LIMITATION|NOT-APPLICABLE)([[:space:]]|$)/ ||
+                    has_placeholder(disposition)) {
+                    printf "lead %s has disposition %s; hint: a final report needs PROMOTED C-NN, CLOSED (with the evidence), JOINED (with the task), DUPLICATE, LIMITATION (reported), or one NOT-APPLICABLE row when no lead was recorded\n", lead, disposition > "/dev/stderr"
+                    errors++
+                } else if (disposition ~ /^PROMOTED([[:space:]]|$)/) {
+                    if (!match(disposition, /^PROMOTED[[:space:]]+C-[0-9]+([^0-9]|$)/)) {
+                        printf "lead %s is PROMOTED without a concrete C-NN candidate ID: %s\n", lead, disposition > "/dev/stderr"
+                        errors++
+                    } else {
+                        match(disposition, /C-[0-9]+/)
+                        cid = substr(disposition, RSTART, RLENGTH)
+                        if (index(known_candidates, "," cid ",") == 0) {
+                            printf "lead %s references unknown candidate %s\n", lead, cid > "/dev/stderr"
+                            errors++
+                        }
+                    }
+                }
+                if (invalid(observation) || invalid(raised) || invalid(reason)) {
+                    printf "lead %s requires its observation with a locator, who raised it, and the evidence or reason for its disposition\n", lead > "/dev/stderr"
+                    errors++
+                }
+            }
+            section == "Carried From Prior Reviews" {
+                item = trim($2); kind = trim($3); disposition = trim($4); evidence = trim($5)
+                if (item ~ /^Item([[:space:]]|$)/ || item ~ /^:?-+:?$/) next
+                carried_rows++
+                if (NF != 6) {
+                    printf "carried item %s row must have 4 columns (found %d)\n", (item == "" ? "<blank>" : item), NF - 2 > "/dev/stderr"
+                    errors++
+                    next
+                }
+                if (disposition !~ /^(CLOSED|FINDING|STILL-OPEN|NOT-APPLICABLE)([[:space:]]|$)/ ||
+                    has_placeholder(disposition)) {
+                    printf "carried item %s has disposition %s; use CLOSED (with evidence), FINDING F-NN, STILL-OPEN (reported as a limitation) or NOT-APPLICABLE\n", item, disposition > "/dev/stderr"
+                    errors++
+                } else if (disposition ~ /^FINDING([[:space:]]|$)/) {
+                    if (!match(disposition, /^FINDING[[:space:]]+F-[0-9]+([^0-9]|$)/)) {
+                        printf "carried item %s is FINDING without a concrete F-NN finding ID: %s\n", item, disposition > "/dev/stderr"
+                        errors++
+                    } else {
+                        match(disposition, /F-[0-9]+/)
+                        fid = substr(disposition, RSTART, RLENGTH)
+                        if (index(known_findings, "," fid ",") == 0) {
+                            printf "carried item %s references unknown finding %s\n", item, fid > "/dev/stderr"
+                            errors++
+                        }
+                    }
+                }
+                if (invalid(item) || invalid(kind) || invalid(evidence)) {
+                    printf "carried item %s requires its source, its kind and the evidence or reason for its disposition\n", item > "/dev/stderr"
+                    errors++
+                }
+            }
+            END {
+                if (lead_rows == 0) {
+                    print "leads table requires at least one row; hint: one row per lead any agent reported, or one NOT-APPLICABLE row saying none was recorded" > "/dev/stderr"
+                    errors++
+                }
+                if (carried_rows == 0) {
+                    print "carried-from-prior-reviews table requires at least one row; hint: one row per PARTIAL/OPEN row, blind spot, assumption and open lead of the prior review, or one NOT-APPLICABLE row for a first review of this target" > "/dev/stderr"
+                    errors++
+                }
+                if (errors) exit 1
+            }
+        ' "$WORKSPACE/coverage.md"; then
+            fail "$WORKSPACE/coverage.md: 2026-12 coverage rules validation failed"
         fi
     fi
     # The bundled atlas is one discovery/coverage method, not a mandatory way to
@@ -1395,7 +1663,7 @@ if [ "$HAS_CONFIRMED_DEPLOYED" -eq 1 ]; then
         require_table_substantive_field "$WORKSPACE/target-lock.md" "Deployed bytecode / package hash"
     fi
     if [ "$MODE" = "final" ]; then
-        validate_deployed_identity_format "$TARGET_CHAIN" "$TARGET_DEPLOYMENT" "$TARGET_DEPLOYED_HASH"
+        validate_deployed_identity_format "${FORMAT_CHAIN:-$TARGET_CHAIN}" "$TARGET_DEPLOYMENT" "$TARGET_DEPLOYED_HASH"
     fi
 fi
 
@@ -1704,23 +1972,33 @@ if [ -d "$WORKSPACE/triage/candidates" ]; then
                         esac
                     fi
                     case "$state_anchor_kind" in
-                        BLOCK|SLOT|TRANSACTION|OBJECT-VERSIONS|STATE-ROOT|SNAPSHOT|DEPLOYMENT-VERSION|SOURCE-REVISION|PRE-DEPLOYMENT|OTHER-PINNED) ;;
+                        BLOCK|SLOT|LEDGER|TRANSACTION|OBJECT-VERSIONS|STATE-ROOT|SNAPSHOT|DEPLOYMENT-VERSION|SOURCE-REVISION|PRE-DEPLOYMENT|OTHER-PINNED) ;;
                         *) fail "$reproducer: invalid State anchor kind '$state_anchor_kind'" ;;
                     esac
                     if printf '%s\n' "$state_anchor_value" | grep -Eiq '(^|[^[:alnum:]_])(latest|head)([^[:alnum:]_]|$)'; then
                         fail "$reproducer: State anchor value must be pinned, not latest/head"
                     fi
                     case "$state_anchor_kind" in
-                        BLOCK|SLOT)
+                        BLOCK|SLOT|LEDGER)
                             if ! printf '%s\n' "$state_anchor_value" | grep -Eq '^[1-9][0-9]*$'; then
                                 fail "$reproducer: $state_anchor_kind State anchor value must be a positive integer"
                             fi
                             ;;
                         TRANSACTION)
-                            case "${TARGET_CHAIN:-}" in
+                            case "${FORMAT_CHAIN:-${TARGET_CHAIN:-}}" in
+                                no-native-format)
+                                    if [ -z "$state_anchor_value" ]; then
+                                        fail "$reproducer: TRANSACTION anchor must name the transaction in the chain's own format"
+                                    fi
+                                    ;;
                                 solana)
                                     if ! printf '%s\n' "$state_anchor_value" | grep -Eq '^[1-9A-HJ-NP-Za-km-z]{64,100}$'; then
                                         fail "$reproducer: Solana TRANSACTION anchor must be a base58 transaction signature"
+                                    fi
+                                    ;;
+                                stellar)
+                                    if ! printf '%s\n' "$state_anchor_value" | grep -Eq '^[0-9a-fA-F]{64}$'; then
+                                        fail "$reproducer: Stellar TRANSACTION anchor must be a 64-character hexadecimal transaction hash"
                                     fi
                                     ;;
                                 sui)

@@ -154,6 +154,7 @@ finding, include:
 | Client response | {exact response or faithful summary + retained source/date, or NOT PROVIDED with date} |
 | Remediation baseline | {for Fixed - Verified: `revision=TYPE:IMMUTABLE_ID; manifest=WORKSPACE_RELATIVE_PATH[; sha256=64HEX]`; otherwise NOT PROVIDED with reason} |
 | Retest | {for Fixed - Verified: `reviewer=IDENTITY; date=YYYY-MM-DD; method=UNRESTRICTED_DESCRIPTION; evidence=WORKSPACE_RELATIVE_PATH[; sha256=64HEX]; result=POSITIVE_MECHANISM_OR_PROPERTY_CLOSURE`; otherwise NOT YET RETESTED with reason} |
+| Siblings checked | {other functions, adapters, markets, or mirror operations checked for the same pattern and the result for each, or none} |
 | Residual risk | {bounded remaining risk, or NO RESIDUAL RISK IDENTIFIED within stated retest scope} |
 | Disclosure handling | {classification/embargo/redaction decision + owner/date, or NOT DECIDED with reason} |
 

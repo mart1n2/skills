@@ -6,7 +6,7 @@ Each skill is a directory of Markdown instructions plus its own scripts, chain c
 
 | Skill | Question it answers | Chains |
 | ----- | ------------------- | ------ |
-| [`contract-security-audit`](audit/contract-security-audit/SKILL.md) | "Can this be exploited?" | EVM, Solana, Sui |
+| [`contract-security-audit`](audit/contract-security-audit/SKILL.md) | "Can this be exploited?" | EVM, Solana, Sui, Stellar |
 | [`security-incident-analysis`](analysis/security-incident-analysis/SKILL.md) | "It *was* exploited — how, how much, where did the funds go, is it still bleeding?" | EVM (Ethereum + L2s) |
 | [`solidity-dev-loop`](development/solidity-dev-loop/SKILL.md) | "How do we design, test and ship this contract so funds can never be stolen or locked?" | EVM (Solidity, Foundry) |
 
@@ -20,8 +20,8 @@ Methodology-driven source audit whose defining property is that **discovery is u
 
 - **Spine** — `methodology.md`: chain-agnostic truth gates, optional reachability-atlas scaffold, A–J lenses, severity calibration. EVM/Solidity as the lingua franca.
 - **Triage** — `triage.md`: the acceptance layer. Candidate contract, claim/evidence gates, independent validation, dedup, and the report-stage human sign-off. The source of truth for what enters `findings.md` and what may be reported.
-- **Playbooks** — `playbook-solana.md`, `playbook-sui.md`: chain-native attack surfaces where the primitives diverge too far to translate in-head. EVM's playbook lives inline in the spine.
-- **Metrics** — `metrics-{evm,solana,sui}.md`: known-pattern catalogs (triggers, vulnerable→fix pairs, historical pointers). A catalog match is a lead, never a validated finding.
+- **Playbooks** — `playbook-solana.md`, `playbook-sui.md`, `playbook-stellar.md`: chain-native attack surfaces where the primitives diverge too far to translate in-head. EVM's playbook lives inline in the spine.
+- **Metrics** — `metrics-{evm,solana,sui,stellar}.md`: known-pattern catalogs (triggers, vulnerable→fix pairs, historical pointers). A catalog match is a lead, never a validated finding.
 
 **Flow** — 11 phases from setup through a signed-off internal report. Setup → source fetch + **target lock** (every relied-on artifact gets a `T-NN` ID and path; digests are optional for internal review, required for external delivery) → semantic model → optional reachability/coverage model → candidate registration → adversarial challenge → residual-surface sweep → verify + independent triage → severity calibration (Critical/High reserved for loss of funds or assets) → human sign-off → report. Closure is tracked continuously in `coverage.md`, where **an unresolved row is a stated limitation, never a silent pass** and a covered row states what its evidence ran against: a third-party surface exercised only on the project's own stand-ins is partial, not covered. An operation that a bot, keeper or runbook sequences across several transactions is a coverage row of its own, covered only when one reviewer followed it end to end.
 

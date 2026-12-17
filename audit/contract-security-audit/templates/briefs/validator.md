@@ -2,15 +2,19 @@
 
 You are the independent validator for one candidate. You start from the
 written record only; you have not seen, and must not ask for, the producer's
-conversation or reasoning beyond what is in the files below.
+conversation or reasoning beyond what is in the files below. If you produced
+this candidate, or were given the producer's notes, say so in your record: that
+is a producer self-check, not independent validation.
 
 Workspace: `{{WORKSPACE}}` (W). Target lock: `W/target-lock.md`. Candidate:
 `W/triage/candidates/{{CANDIDATE_ID}}.md`. Verification manifest:
 `W/triage/reproducers/{{CANDIDATE_ID}}.md`. Primary artifacts: {{ARTIFACT_PATHS}}.
 Known counterevidence or prior rejections: {{COUNTEREVIDENCE_OR_NONE}}.
 Spec: {{SPEC_FILES}}. Source at revision `{{REVISION}}`: {{SOURCE_PATH}}.
-Worktree/build: {{WORKTREE_INSTRUCTIONS}}; build with
-`--out W/tmp/out-validate-{{CANDIDATE_ID}} --cache-path W/tmp/cache-validate-{{CANDIDATE_ID}}`.
+Chain semantics: {{CHAIN_REFERENCES}}. Worktree/build: {{WORKTREE_INSTRUCTIONS}};
+build and run with your own output directories:
+`{{BUILD_COMMAND_WITH_OWN_OUTPUT_DIRS}}` (for example under
+`W/tmp/out-validate-{{CANDIDATE_ID}}`).
 RPC: {{RPC_AVAILABILITY}}. Read-only chain access only; no live transactions.
 
 Batch form: for the `NON-MATERIAL` candidates of one report, list every
@@ -41,7 +45,7 @@ Challenge the claim, do not endorse it. Reading and agreeing is not validation.
 
 ## Where to write
 - Your evidence (tests, logs, traces): `W/evidence/validation/{{CANDIDATE_ID}}/`.
-  Test names start with `test_Validate_{{CANDIDATE_ID_FLAT}}_`.
+  Test names start with `{{VALIDATION_TEST_PREFIX}}` (EVM: `test_Validate_{{CANDIDATE_ID_FLAT}}_`).
 - Your record: `W/triage/validation/{{CANDIDATE_ID}}.md`, using the exact field
   list of `W/triage/validation/_template.md`. The checker is strict: one line per
   field; verdict fields start with `PASS` or `CONFIRMED`; `Dedup disposition`
@@ -53,5 +57,7 @@ Challenge the claim, do not endorse it. Reading and agreeing is not validation.
 - Never edit the candidate file, the manifest or any producer artifact.
 
 ## Final message
-The recommendation, the one-paragraph reason, the evidence paths, and anything
-you could not check and why. No restatement of the candidate.
+The main auditor saves it verbatim to `W/agents/`. The recommendation, the
+one-paragraph reason, the evidence paths, anything you could not check and
+why, and any lead you noticed outside the claim (observation, locator, the
+check that would settle it). No restatement of the candidate.

@@ -1,6 +1,6 @@
 # Smart Contract Audit Methodology
 
-> **Scope:** Chain-agnostic methodology for source-code-driven security audit. Discovery and validation methods are unrestricted. The bundled chain references and optional harnesses cover EVM (Solidity/Vyper), Solana (Rust/Anchor), and Sui (Move). Aptos requires its own native reference before claiming production coverage.
+> **Scope:** Chain-agnostic methodology for source-code-driven security audit. Discovery and validation methods are unrestricted. The bundled chain references and optional harnesses cover EVM (Solidity/Vyper), Solana (Rust/Anchor), Sui (Move), and Stellar (Soroban). A chain on another execution model (Aptos, Cairo, …) is audited without a bundled reference, never with a borrowed one (SKILL.md "Chain Support Matrix").
 >
 > **Historical references:** Incident names and approximate loss figures are
 > orientation pointers from a dated catalog, not validation evidence. Verify a
@@ -79,7 +79,7 @@ Three rules govern the stance:
    checked against the target. An undocumented path is a lead until its threat
    model, intent, reachability, and consequence are established.
 2. **Make coverage reviewable.** You cannot claim coverage for a surface you did not map or otherwise bound. Pass P is one strong map, not the only discovery method. Compiler queries, SAST, fuzzing, symbolic/formal methods, agents, manual analysis, transaction evidence, or custom approaches may establish equal or stronger coverage when their scope and blind spots are recorded.
-3. **The metric catalogs are reference, not goal.** `metrics-{evm|solana|sui}.md` is a cross-reference library of past attack patterns — useful for sanity-checking a finding against historical precedent and for compounding institutional knowledge across audits. *They do not bound the audit.* If a finding matches no pattern, you may have a novel class — interrogate it harder, then add it to the catalog. If a finding matches a pattern, you have additional evidence but still no completeness guarantee.
+3. **The metric catalogs are reference, not goal.** `metrics-{evm|solana|sui|stellar}.md` is a cross-reference library of past attack patterns — useful for sanity-checking a finding against historical precedent and for compounding institutional knowledge across audits. *They do not bound the audit.* If a finding matches no pattern, you may have a novel class — interrogate it harder, then add it to the catalog. If a finding matches a pattern, you have additional evidence but still no completeness guarantee.
 
 The lenses below (O / P / A / B / C / D / E / F / G / H / X / J / I) are not a
 checklist. They are optional thinking tools. High recall may come from these
@@ -121,9 +121,10 @@ This document is the **chain-agnostic spine** — the axioms, lenses, optional a
 | EVM | ✅ | ✅ inline in this document (optional ladder, Foundry examples, and greps) | `metrics-evm.md` (dated historical pointers; verify primary sources) |
 | Solana | ✅ | ✅ `playbook-solana.md` (native ladder, LiteSVM/Mollusk/fork-replay, deep greps) | `metrics-solana.md` (SlowMist-derived) |
 | Sui | ✅ | ✅ `playbook-sui.md` (native ladder, `test_scenario`/localnet reconstruction, deep greps) | `metrics-sui.md` (SlowMist-derived) |
-| Aptos | ✅ principles only | ❌ no native production playbook/harness | comparative notes only in `metrics-sui.md` |
+| Stellar (Soroban) | ✅ | ✅ `playbook-stellar.md` (native ladder, `soroban-sdk` test and snapshot guidance, greps) | `metrics-stellar.md` (from public audit reports) |
+| Any other execution model | ✅ | ❌ none bundled; none borrowed from another model | none (Aptos: comparative notes only in `metrics-sui.md`) |
 
-**Auditing Solana or Sui:** use the chain playbook for native semantics and attack surfaces. Its ladders, greps, and harnesses are optional techniques, not required routes. Do not translate EVM primitives literally: the category mapping is conceptual, not execution-identical.
+**Auditing Solana, Sui or Stellar:** use the chain playbook for native semantics and attack surfaces. Its ladders, greps, and harnesses are optional techniques, not required routes. Do not translate EVM primitives literally: the category mapping is conceptual, not execution-identical.
 
 ---
 
@@ -1452,6 +1453,6 @@ Only when every answer is "no" and `coverage.md` contains no unreported material
 
 - Coverage is against *known* exploits — novel attack classes are not back-testable from history.
 - Off-chain root causes (key compromise, signer phishing) cannot be addressed by source review; pair with operational due diligence.
-- Methodology principles are platform-independent; implementation primitives are not. Use chain-native semantics and evidence. This skill includes optional playbooks and harnesses for EVM, Solana, and Sui; Aptos comparative notes are not production coverage.
+- Methodology principles are platform-independent; implementation primitives are not. Use chain-native semantics and evidence. This skill includes optional playbooks and harnesses for EVM, Solana, Sui, and Stellar. On any other execution model the spine and the evidence gates still apply, no bundled playbook does, and the report says so.
 
 **Source frameworks:** SWC, DASP Top 10, Trail of Bits Building Secure Smart Contracts, ConsenSys Smart Contract Best Practices, OpenZeppelin security advisories, Immunefi vulnerability classifications, DefiLlama Hacks dataset.

@@ -1,7 +1,7 @@
 ---
 name: contract-security-audit
 description: >
-  Audit production smart contracts using a lightweight blackboard and goal-directed state-space search, unrestricted discovery and validation methods, evidence-bound candidates, independent triage, and human-signed-off reports. Use for smart contract audits, vulnerability hunting, exploit/PoC verification, protocol economic-design review, or audit reports. Native references cover EVM, Solana, and Sui; Aptos is comparative only. Compatible with Claude, Codex, and Hermes; bundled scripts support macOS/Linux Bash 3.2+.
+  Audit production smart contracts using a lightweight blackboard and goal-directed state-space search, unrestricted discovery and validation methods, evidence-bound candidates, independent triage, and human-signed-off reports. Use for smart contract audits, vulnerability hunting, exploit/PoC verification, protocol economic-design review, or audit reports. Native references cover EVM, Solana, Sui, and Stellar/Soroban; any other chain is audited without a bundled reference, never with a borrowed one. Compatible with Claude, Codex, and Hermes; bundled scripts support macOS/Linux Bash 3.2+.
 ---
 
 # Contract Security Audit (Goal-Directed Search + Evidence Triage)
@@ -10,8 +10,8 @@ Methodology-driven source audit with independently reviewable evidence. Discover
 
 - **Spine** (`references/methodology.md`) — chain-agnostic: truth-gate rationale, an optional reachability-atlas scaffold, optional A–J lenses, and severity calibration, written in EVM/Solidity as the lingua franca. Its discovery/validation techniques are examples, not the source of a claim's truth.
 - **Triage** (`references/triage.md`) — candidate contract, claim/evidence gates, independent validation, deduplication, and the report-stage human sign-off. The source of truth for deciding what may enter `findings.md`.
-- **Playbook** (`references/playbook-{solana,sui}.md`) — chain-native attack surfaces plus optional hunting and verification techniques. EVM's playbook content lives inline in the spine; Solana and Sui get dedicated files because their primitives diverge too far for in-head translation.
-- **Metrics** (`references/metrics-{evm,solana,sui}.md`) — per-chain
+- **Playbook** (`references/playbook-{solana,sui,stellar}.md`) — chain-native attack surfaces plus optional hunting and verification techniques. EVM's playbook content lives inline in the spine; Solana and Sui get dedicated files because their primitives diverge too far for in-head translation.
+- **Metrics** (`references/metrics-{evm,solana,sui,stellar}.md`) — per-chain
   *known-pattern catalogs*: candidate triggers, vulnerable→fix pairs, and
   historical pointers. Catalog matches do not validate a finding; verify primary
   sources before citing incident facts.
@@ -119,7 +119,25 @@ bash "$SKILL_DIR/scripts/compat-check.sh"
 | **EVM** (Ethereum + L2s, Solidity/Vyper) | ✅ | ✅ inline in spine (optional ladder and Foundry examples) | ✅ `metrics-evm.md` — dated historical pointers; no aggregate-coverage claim | Foundry templates (`templates/simulation/`) |
 | **Solana** (Rust / Anchor) | ✅ | ✅ `playbook-solana.md` — semantics, optional prompts, LiteSVM/Mollusk/coherent-snapshot guidance | ✅ `metrics-solana.md` — SlowMist-derived catalog + incidents (Cashio/Wormhole/Mango/Jet) | LiteSVM + exploratory live-clone scaffold (`templates/solana/`) |
 | **Sui** (Move) | ✅ | ✅ `playbook-sui.md` — semantics, optional prompts, `test_scenario`/localnet examples | ✅ `metrics-sui.md` — SlowMist-derived catalog | `sui move test` / localnet reconstruction (`templates/sui/`) |
-| **Aptos** (Move) | ✅ principles only | ❌ no native production reference | ⚠ comparative notes in `metrics-sui.md` | unsupported — do not translate Sui object-model assumptions |
+| **Stellar** (Soroban: Rust to WebAssembly) | ✅ | ✅ `playbook-stellar.md` — host-enforced authorization, storage lifetime, signed amounts, classic assets behind the token interface, `soroban-sdk` test and snapshot guidance | ✅ `metrics-stellar.md` — built from 30 public audit reports of the Soroban Audit Bank, plus incidents | `soroban-sdk` test skeleton and snapshot scaffold (`templates/stellar/`) |
+| **Any other execution model** (Aptos, Starknet/Cairo, TON, …) | ✅ | ❌ none bundled, and none borrowed from another model | ❌ none (Aptos: comparative notes in `metrics-sui.md` § 6 only) | none; PoCs use the chain's own toolchain |
+
+**A reference applies only to the execution model it was written for.** The
+spine, the evidence gates and the triage rules hold on any chain; a playbook
+or catalog does not. So the workspace is bound to an execution model, never
+guessed from a chain name, and never matched to the nearest one:
+
+- A chain in `config/chains.json` takes its model from its entry.
+- An EVM chain with no entry is declared: `init-workspace.sh --model evm`.
+  The EVM reference applies, and what the chain changes relative to Ethereum
+  (opcodes, precompiles, gas, account and transaction types, sequencer or
+  bridge trust) is an open assumption in `coverage.md` until established.
+- A chain whose model has no bundled reference is audited with `--model none`:
+  no playbook or catalog is loaded, chain semantics come from the chain's own
+  primary documentation and source, proofs run in its own toolchain, and
+  `coverage.md` carries the missing catalog as a limitation on recall.
+  Confirmed findings stand on their own evidence as on any chain.
+- A declaration that contradicts the configuration is refused.
 
 **What this means in practice:** the phases below are stable artifact vocabulary
 and a truth/closure model, not a required discovery order. Load `methodology.md`
@@ -147,7 +165,7 @@ routes; a catalog match is precedent, never proof.
 | 9. Severity calibration (I) | provisional candidate impact assessment; final finding calibration after report-preparation review | main |
 | 10. Report preparation + sign-off | independent validation of selected candidates, record passing findings, human sign-off, then internal report under `reports/` | independent validator + human + main |
 
-Track closure throughout in `audit-workspace/{protocol}/coverage.md`; an unresolved row is a limitation, never a pass. A `COVERED` row states the grade of its evidence (`mock`, `fork` or deployed state); a third-party surface exercised only against the project's own stand-ins is `PARTIAL`. An operation that completes in several transactions sequenced off chain (bot, keeper, runbook) is listed there as a flow and is `COVERED` only when one reviewer followed it end to end (`references/triage.md`, "Metrics and Closure").
+Track closure throughout in `audit-workspace/{protocol}/coverage.md`; an unresolved row is a limitation, never a pass. A `COVERED` row states the grade of its evidence (`mock`, `fork` or deployed state); a third-party surface exercised only against the project's own stand-ins is `PARTIAL`. An operation that completes in several transactions sequenced off chain (bot, keeper, runbook) is listed there as a flow and is `COVERED` only when one reviewer followed it end to end. A `COVERED` row names evidence a reviewer can open (a test and log, an evidence path, or a file:line derivation); a deployment script or integration is covered once run, not once read. Every lead gets a disposition in the "Leads" table, and everything an earlier review of the target left open is taken up in "Carried From Prior Reviews" (`references/triage.md`, "Metrics and Closure"). Save each sub-agent's final report verbatim under `agents/` before reconciling it.
 
 ### Workspace Data Retention
 
@@ -206,12 +224,12 @@ a fix, exposure state, client decision, or retest result during migration.
 - `references/goal-directed-search.md` — default blackboard, frontier, bidirectional search, semantic meeting, and resume/closure rules. Read for discovery, gap-filling, or resuming an audit; unnecessary for a report-only formatting change.
 - `references/methodology.md` — first principles, truth-gate rationale, and optional P / A–J lenses (chain-agnostic). Always load for the shared evidence contract; use or replace its techniques freely.
 - `references/triage.md` — candidate lifecycle, role boundaries, verification-evidence contract, false-positive gates, independent validation, dedup, metrics, and the report-stage human sign-off. Always load.
-- `references/playbook-solana.md` / `references/playbook-sui.md` — chain-native attack surfaces and optional hunting/verification techniques. Load for Solana/Sui audits. (EVM's playbook is inline in the spine.)
-- `references/metrics-{evm|solana|sui}.md` — the chain's **known-pattern catalog**
+- `references/playbook-solana.md` / `references/playbook-sui.md` / `references/playbook-stellar.md` — chain-native attack surfaces and optional hunting/verification techniques. Load for Solana/Sui/Stellar audits. (EVM's playbook is inline in the spine.)
+- `references/metrics-{evm|solana|sui|stellar}.md` — the chain's **known-pattern catalog**
   for cross-reference and optional verification modeling. **Not a checklist;
   absence of a match is not safety, and incident pointers require primary-source
   verification before citation.**
-- `config/chains.json` — chain RPC + explorer config (incl. Solana/Sui; Aptos is metadata-only)
+- `config/chains.json` — chain RPC + explorer config and each chain's execution model (incl. Solana/Sui; Aptos is metadata with no native reference)
 - `config/compiler-cves.json` — compiler version advisory database (EVM)
 - `references/orchestration.md` — roles and their inputs, parallel hunters by
   surface, report-back format, output acceptance check, validation hand-off,
@@ -226,10 +244,12 @@ a fix, exposure state, client decision, or retest result during migration.
 - `compat-check.sh` — Claude/Codex/Hermes path + macOS/Linux Bash portability check
 - `test-skill.sh` — portable local/CI smoke suite for scripts, JSON, workspace bootstrap, atlas, and compiler checks
 - `preflight.sh` — tool detection, env loading, chain config resolution
-- `fetch-source.sh` — verified source from Etherscan V2 / Sourcify / GitHub
+- `fetch-source.sh` — verified source from Etherscan V2 / Sourcify / GitHub; an EVM chain with no config entry is declared with `EVM_CHAIN_ID` (and optionally `EXPLORER_API_URL`), never guessed
 - `collect-onchain-data.sh` — on-chain state, owner, role, proxy data
-- `check-compiler.sh` — pragma vs CVE database check
+- `check-compiler.sh` — source pragmas against the Solidity project's own per-version bug list, fetched at run time; bundled hints as offline fallback and for Vyper
 - `atlas-inventory.sh` — Pass P bootstrap: seed sinks/gates/writes tables from grep over source (EVM / Solana / Move)
+- `entry-inventory.sh` — list the scope's state-changing external entries (`entries.txt`) for the coverage reconciliation the checker enforces
+- `refresh-hacks.sh` — maintainer tool: incidents recorded since a date, per execution model, for bringing the catalogs up to date
 - `triage-index.sh` — deterministically rebuild/check the shared candidate index from one-file-per-candidate sources, reducing multi-agent edit conflicts
 - `triage-check.sh` — portable final acceptance check for pinned scope, closure placeholders, candidate/finding separation, verification artifacts, and independent validation; `--report` additionally requires human sign-off, `--strict-hashes` additionally requires every integrity digest, and `--lint` (alias `--bootstrap`) checks record format and cross-file consistency while the audit is still open, without the end-of-audit closure checks, and `--run-poc [--source <checkout>]` re-runs every `Rerun command` recorded in a verification manifest and fails when the proof does not reproduce. Every error names the file and field and most carry a fix hint; run `--lint` right after writing a record rather than discovering format drift at the final gate
 - `retention.sh` — shared non-destructive snapshot helper used before bundled scripts replace audit-relevant current outputs
@@ -245,6 +265,7 @@ a fix, exposure state, client decision, or retest result during migration.
 - `templates/simulation/` — **EVM** Foundry fork PoCs: `BaseTest.sol` (fork setup, labels, deal helpers), `FlashLoanAttack.t.sol`, `OracleManipulation.t.sol`, `ReentrancyAttack.t.sol`, `ShareInflation.t.sol`, `GovernanceAttack.t.sol`
 - `templates/solana/` — **Solana** PoCs: `litesvm_harness.rs` (base), `exploit_signer_and_substitution.rs`, `fork_replay.sh` (fail-closed live-clone scaffold; adapt to a coherent snapshot)
 - `templates/sui/` — **Sui/Move** PoCs: `exploit_shared_object.move`, `exploit_shift_truncation.move` (`test_scenario`), `localnet_replay.sh`
+- `templates/stellar/` — **Stellar/Soroban** PoCs: `exploit_auth_and_amount.rs` (`soroban-sdk` test skeleton), `snapshot_replay.sh` (deployed-state snapshot scaffold)
 
 ---
 
@@ -272,6 +293,8 @@ fi
 bash "$SKILL_DIR/scripts/compat-check.sh"
 PROFILE="{design|pre-deploy|delta|deployed|external}"   # default: deployed
 bash "$SKILL_DIR/scripts/init-workspace.sh" "$PROTOCOL" "$CHAIN" "$PROFILE"
+# A chain with no chains.json entry: put --model evm or --model none first
+# (see "Chain Support Matrix"). The script refuses to guess.
 WORKSPACE="audit-workspace/${PROTOCOL}"
 ```
 
@@ -307,9 +330,11 @@ wrong about the mechanism or its bound.
 | EVM (`ethereum`, `arbitrum`, `optimism`, `base`, `polygon`, `bsc`, …) | inline in `methodology.md` | `references/metrics-evm.md` | `templates/simulation/` |
 | Solana | `references/playbook-solana.md` | `references/metrics-solana.md` | `templates/solana/` |
 | Sui | `references/playbook-sui.md` | `references/metrics-sui.md` | `templates/sui/` |
-| Aptos | **unsupported** — stop; a Sui playbook is not an Aptos-native audit | comparative notes only | none |
+| Stellar (Soroban) | `references/playbook-stellar.md` | `references/metrics-stellar.md` | `templates/stellar/` |
+| EVM chain with no config entry (`--model evm`) | inline in `methodology.md` | `references/metrics-evm.md` | `templates/simulation/` |
+| No bundled reference (`--model none`: Aptos, Cairo, …) | none; a Sui playbook is not an Aptos playbook | none | none; the chain's own test toolchain |
 
-Always load `references/methodology.md` for the shared claim/evidence vocabulary. For Solana and Sui, also load the chain's semantic reference before Phase 2. The metrics catalog is the chain-specific pattern reference; none of these files restricts discovery or validation methods, and only target-faithful evidence supports truth.
+Always load `references/methodology.md` for the shared claim/evidence vocabulary. For Solana, Sui and Stellar, also load the chain's semantic reference before Phase 2. The metrics catalog is the chain-specific pattern reference; none of these files restricts discovery or validation methods, and only target-faithful evidence supports truth.
 
 **For EVM helpers:** optionally run the bundled preflight to inventory available
 capabilities before invoking fetch, RPC, compiler, or Foundry scripts:
@@ -572,6 +597,7 @@ The **Hypothesis Ladder** is one optional discovery accelerator. It covers ident
 - **EVM:** the 40-question ladder in `references/methodology.md`.
 - **Solana:** the native ladder in `references/playbook-solana.md § 2` (signer/authority binding, account-owner/discriminator validation, PDA/bump, arbitrary CPI, oracle, atomic-tx composition — mapped to `[SOL-Gn]` gates and SlowMist items).
 - **Sui:** the native ladder in `references/playbook-sui.md § 2` (capability/visibility, object-ownership mode & abilities, shift/precision math, Coin/Balance lifecycle, hot-potato/oracle, init/upgrade, PTB composition — mapped to `[SUI-Gn]` gates).
+- **Stellar:** the native ladder in `references/playbook-stellar.md § 2` (opt-in authorization and the auth tree, custom accounts, initialization and upgrade, storage lifetime, signed amounts, tokens and classic assets, caller-supplied contracts, resource limits, bridges).
 
 The categories map 1:1 across chains; the questions are native. Promote a lead to
 `$WORKSPACE/triage/candidates/C-NN.md` when it supports a concrete, testable claim
@@ -872,6 +898,8 @@ human with the final findings and only the unresolved anomalies meeting the
 human-review criteria in `goal-directed-search.md`. Do not fabricate validation
 if a reviewer is unavailable. Ordinary
 search may continue; issuance of the affected report waits for this review.
+Run `triage-check.sh --report` on the workspace before the report leaves it:
+past reports went out with `coverage.md` still a template.
 
 Reporting is the human gate. Before building any report, a human auditor records
 the acceptance decision, final severity, and disclosure decision for every recorded
@@ -964,10 +992,11 @@ exploitation, follow responsible disclosure:
 - Keep off-chain components (frontend, key management, signer operations) outside the source-audit verdict unless the user explicitly expands scope. The order in which a bot, keeper or runbook issues on-chain calls is not such a component: it is intent evidence for the operational flows in `coverage.md`, and the on-chain state between those calls is in scope.
 - Treat pure style, gas, and NatSpec review as ancillary; this workflow is for fund safety and protocol correctness.
 - Use differential analysis to focus a re-audit, but trace every changed component's transitive callers, storage, invariants, sinks, and the operational flows that pass through it. A diff-only review is not sufficient when changes alter shared state or external assumptions.
-- Do not claim production Aptos coverage from the Sui playbook. Aptos needs
-  chain-native semantic, source/deployment-identity, and evidence-fidelity
-  support before this skill can claim production coverage; no particular Atlas,
-  model, PoC, or harness format is required.
+- Do not apply one execution model's playbook, catalog, harness or identifier
+  format to another: not Sui's to Aptos, not Ethereum's to a chain that only
+  resembles it. A chain without a bundled reference is audited under
+  `--model none` on the same evidence gates, and its report states that
+  discovery had no chain-native catalog to cross-check against.
 
 ---
 
@@ -997,9 +1026,11 @@ contract-security-audit/
 │   ├── triage.md                         # Candidate contract, false-positive gates, independent validation, report sign-off
 │   ├── playbook-solana.md                # Solana semantics + optional prompts/verification examples
 │   ├── playbook-sui.md                   # Sui/Move semantics + optional prompts/verification examples
+│   ├── playbook-stellar.md               # Stellar/Soroban semantics + optional prompts/verification examples
 │   ├── metrics-evm.md                    # EVM catalog — dated historical pointers; primary-source verification required
 │   ├── metrics-solana.md                 # Solana catalog — SlowMist-derived (gates, vuln→fix, incidents)
-│   └── metrics-sui.md                    # Sui/Move catalog — SlowMist-derived (gates, vuln→fix, incidents)
+│   ├── metrics-sui.md                    # Sui/Move catalog — SlowMist-derived (gates, vuln→fix, incidents)
+│   └── metrics-stellar.md                # Stellar/Soroban catalog — from public audit reports + incidents
 ├── templates/
 │   ├── search.md                          # Lightweight goal/frontier working record
 │   ├── briefs/                           # Hand-off text for hunter, validator, retester agents
@@ -1035,6 +1066,8 @@ contract-security-audit/
     ├── collect-onchain-data.sh           # Phase 1 on-chain context (EVM)
     ├── check-compiler.sh                 # Compiler vs CVE check (EVM)
     ├── atlas-inventory.sh                # Pass P bootstrap (EVM / Solana / Move greps)
+    ├── entry-inventory.sh                # entries.txt for coverage reconciliation
+    ├── refresh-hacks.sh                  # catalog upkeep: incidents since a date
     ├── triage-index.sh                   # Deterministic candidate index generator/checker
     ├── triage-check.sh                   # Candidate/finding separation + triage artifact validation (--report / --strict-hashes)
     └── load-env.sh                       # Env var loader (sourced)
