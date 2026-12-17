@@ -5,6 +5,13 @@ set -euo pipefail
 # Fetches verified source code from block explorer APIs.
 # Fallback: Sourcify decentralized verification (no API key needed).
 # Fallback: GitHub clone if GITHUB_URL env var is set.
+#
+# An EVM chain with no config/chains.json entry is not guessed. Declare it:
+#   EVM_CHAIN_ID=<numeric id>         required; enables Etherscan V2 and Sourcify
+#   EXPLORER_API_URL=<api base url>   optional chain-specific explorer
+#   EXPLORER_TYPE=etherscan|blockscout  optional, default etherscan
+#   EXPLORER_API_KEY=<key>            optional key for EXPLORER_API_URL
+# A declared id that contradicts a configured chain is refused.
 
 ADDRESSES="${1:?Usage: fetch-source.sh <addresses> <chain> <output-dir>}"
 CHAIN="${2:?Missing chain argument}"
@@ -172,7 +179,14 @@ get_explorer_config() {
         return 0
     fi
 
-    echo "Error: Chain '$chain' not found in chains.json. Check config/chains.json for supported chains and aliases." >&2
+    if [ -n "${DECLARED_CHAIN_ID:-}" ]; then
+        # "-" keeps the three fields positional when no explorer is declared.
+        echo "${EXPLORER_API_URL:--}" "-" "${EXPLORER_TYPE:-etherscan}"
+        return 0
+    fi
+
+    echo "Error: Chain '$chain' not found in chains.json and no EVM_CHAIN_ID was declared." >&2
+    echo "       For an EVM chain without a config entry set EVM_CHAIN_ID (and optionally EXPLORER_API_URL, EXPLORER_TYPE); the chain is not guessed from its name." >&2
     return 1
 }
 
@@ -282,6 +296,9 @@ get_etherscan_v2_config() {
 
     if [ -f "$config_file" ]; then
         chain_id="$(lookup_chain_field "$chain" "chain_id" "$config_file")"
+    fi
+    if [ -z "$chain_id" ] || [ "$chain_id" = "None" ]; then
+        chain_id="${DECLARED_CHAIN_ID:-}"
     fi
 
     if [ -z "$chain_id" ] || [ "$chain_id" = "0" ] || [ "$chain_id" = "null" ]; then
@@ -662,6 +679,41 @@ print("  " + sys.argv[3] + " ... OK (sourcify, " + str(written) + " files)")
 
 CHAIN_NORMALIZED="$(to_lower "$CHAIN")"
 
+# --- Declared identity for a chain with no config entry ---
+# The id is used only when chains.json does not know the chain. A declaration
+# that disagrees with the configuration would fetch another chain's source
+# under this chain's name, so it stops here.
+DECLARED_CHAIN_ID=""
+CONFIGURED_CHAIN_ID=""
+if [ -f "$SKILL_DIR/config/chains.json" ]; then
+    CONFIGURED_CHAIN_ID="$(lookup_chain_field "$CHAIN_NORMALIZED" "chain_id" "$SKILL_DIR/config/chains.json")"
+    CONFIGURED_RPC_ENV="$(lookup_chain_field "$CHAIN_NORMALIZED" "rpc_url_env" "$SKILL_DIR/config/chains.json")"
+fi
+case "$CONFIGURED_CHAIN_ID" in ""|None|null) CONFIGURED_CHAIN_ID="" ;; esac
+if [ -n "${EVM_CHAIN_ID:-}" ]; then
+    if [[ ! "$EVM_CHAIN_ID" =~ ^[1-9][0-9]*$ ]]; then
+        echo "Error: EVM_CHAIN_ID must be a positive integer: $EVM_CHAIN_ID" >&2
+        exit 1
+    fi
+    if [ -n "$CONFIGURED_CHAIN_ID" ] && [ "$CONFIGURED_CHAIN_ID" != "$EVM_CHAIN_ID" ]; then
+        echo "Error: EVM_CHAIN_ID=$EVM_CHAIN_ID contradicts config/chains.json, where '$CHAIN_NORMALIZED' is chain $CONFIGURED_CHAIN_ID." >&2
+        exit 1
+    fi
+    if [ -z "$CONFIGURED_CHAIN_ID" ] && [ -n "${CONFIGURED_RPC_ENV:-}" ] && [ "${CONFIGURED_RPC_ENV:-}" != "None" ]; then
+        echo "Error: '$CHAIN_NORMALIZED' is configured as a non-EVM chain; EVM_CHAIN_ID does not apply to it." >&2
+        exit 1
+    fi
+    if [ -z "$CONFIGURED_CHAIN_ID" ]; then
+        DECLARED_CHAIN_ID="$EVM_CHAIN_ID"
+        case "${EXPLORER_TYPE:-etherscan}" in
+            etherscan|blockscout) ;;
+            *)  echo "Error: EXPLORER_TYPE must be etherscan or blockscout: ${EXPLORER_TYPE}" >&2
+                exit 1 ;;
+        esac
+        echo "Chain '$CHAIN_NORMALIZED' has no config entry; using declared EVM chain id $DECLARED_CHAIN_ID."
+    fi
+fi
+
 # --- Etherscan V2 API (preferred: single key, all chains) ---
 V2_API_URL=""
 V2_API_KEY=""
@@ -670,11 +722,17 @@ if read -r V2_API_URL V2_API_KEY < <(get_etherscan_v2_config "$CHAIN_NORMALIZED"
 fi
 
 # --- Chain-specific explorer API (fallback) ---
+DECLARED_EXPLORER_TYPE="${EXPLORER_TYPE:-}"
 read -r CHAIN_API_URL KEY_ENV EXPLORER_TYPE < <(get_explorer_config "$CHAIN_NORMALIZED")
-EXPLORER_TYPE="${EXPLORER_TYPE:-etherscan}"
+[ "${CHAIN_API_URL:-}" = "-" ] && CHAIN_API_URL=""
+[ "${KEY_ENV:-}" = "-" ] && KEY_ENV=""
+EXPLORER_TYPE="${EXPLORER_TYPE:-${DECLARED_EXPLORER_TYPE:-etherscan}}"
 CHAIN_API_KEY=""
 if [ -n "${KEY_ENV:-}" ] && [ -n "${!KEY_ENV:-}" ]; then
     CHAIN_API_KEY="${!KEY_ENV}"
+fi
+if [ -n "$DECLARED_CHAIN_ID" ]; then
+    CHAIN_API_KEY="${EXPLORER_API_KEY:-}"
 fi
 
 # --- Resolve chain_id for Sourcify fallback ---
@@ -683,8 +741,8 @@ config_file="$SKILL_DIR/config/chains.json"
 if [ -f "$config_file" ]; then
     CHAIN_ID="$(lookup_chain_field "$CHAIN_NORMALIZED" "chain_id" "$config_file")"
 fi
-if [ -z "$CHAIN_ID" ] || [ "$CHAIN_ID" = "0" ] || [ "$CHAIN_ID" = "null" ]; then
-    CHAIN_ID=""
+if [ -z "$CHAIN_ID" ] || [ "$CHAIN_ID" = "0" ] || [ "$CHAIN_ID" = "null" ] || [ "$CHAIN_ID" = "None" ]; then
+    CHAIN_ID="$DECLARED_CHAIN_ID"
 fi
 
 # Determine primary and fallback API
@@ -737,7 +795,9 @@ else
         addr=$(echo "$addr" | tr -d '[:space:]')
         if [ -n "$addr" ] && validate_address "$addr"; then
             addr_ok=0
-            if [ "$EXPLORER_TYPE" = "blockscout" ]; then
+            if [ -z "$API_URL" ]; then
+                : # no explorer declared for this chain; Sourcify below
+            elif [ "$EXPLORER_TYPE" = "blockscout" ]; then
                 fetch_blockscout_contract "$addr" "$API_URL" "$OUTPUT_DIR" && addr_ok=1
             else
                 if fetch_single_contract "$addr" "$API_URL" "$API_KEY" "$OUTPUT_DIR"; then

@@ -335,6 +335,11 @@ validate_deployed_identity_format() {
     fi
 
     case "$deployed_chain" in
+        no-native-format)
+            if is_unset "$deployed_ids" || is_non_substantive "$deployed_ids"; then
+                fail "$WORKSPACE/target-lock.md: CONFIRMED-DEPLOYED identity requires the chain's own deployment identifier"
+            fi
+            ;;
         solana)
             if ! printf '%s\n' "$deployed_ids" | grep -Eq '(^|[^1-9A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{32,44}([^1-9A-HJ-NP-Za-km-z]|$)'; then
                 fail "$WORKSPACE/target-lock.md: CONFIRMED-DEPLOYED Solana identity requires a base58 program ID"
@@ -342,6 +347,15 @@ validate_deployed_identity_format() {
             if [ -n "$deployed_hash" ] && \
                ! printf '%s\n' "$deployed_hash" | grep -Eq '(^|[^[:alnum:]])((0x)?[0-9a-fA-F]{64}|[1-9A-HJ-NP-Za-km-z]{32,64})([^[:alnum:]]|$)'; then
                 fail "$WORKSPACE/target-lock.md: recorded Solana deployed binary/package digest is not structured"
+            fi
+            ;;
+        stellar)
+            if ! printf '%s\n' "$deployed_ids" | grep -Eq '(^|[^A-Z2-7])C[A-Z2-7]{55}([^A-Z2-7]|$)'; then
+                fail "$WORKSPACE/target-lock.md: CONFIRMED-DEPLOYED Stellar identity requires a contract ID (56-character strkey starting with C)"
+            fi
+            if [ -n "$deployed_hash" ] && \
+               ! printf '%s\n' "$deployed_hash" | grep -Eq '(^|[^[:xdigit:]])(0x)?[0-9a-fA-F]{64}([^[:xdigit:]]|$)'; then
+                fail "$WORKSPACE/target-lock.md: recorded Stellar WASM hash is not a 32-byte hash"
             fi
             ;;
         sui)
@@ -633,6 +647,14 @@ if [ "$MODE" = "final" ]; then
 
     TARGET_PROTOCOL="$(table_field_value "$WORKSPACE/target-lock.md" "Protocol")"
     TARGET_CHAIN="$(table_field_value "$WORKSPACE/target-lock.md" "Chain")"
+    # Identifier shapes belong to an execution model. A workspace created with
+    # no native reference (README "Execution model: none") is not judged by
+    # another model's address or hash format; workspaces without that line
+    # keep the checks they always had.
+    FORMAT_CHAIN="$TARGET_CHAIN"
+    if [ -f "$WORKSPACE/README.md" ] && grep -Eq '^- Execution model: none( |$)' "$WORKSPACE/README.md"; then
+        FORMAT_CHAIN="no-native-format"
+    fi
     TARGET_SOURCE_REPOSITORY="$(table_field_value "$WORKSPACE/target-lock.md" "Source repository / package")"
     TARGET_SOURCE_REVISION="$(table_field_value "$WORKSPACE/target-lock.md" "Source revision")"
     TARGET_DEPLOYMENT="$(table_field_value "$WORKSPACE/target-lock.md" "Deployment / program / package IDs")"
@@ -949,6 +971,98 @@ $target_path
             }
         ' "$WORKSPACE/coverage.md"; then
             fail "$WORKSPACE/coverage.md: operational flows validation failed"
+        fi
+    fi
+    # Entry reconciliation: coverage measured against a list the audit did
+    # not choose. Validated when the workspace has the table or a generated
+    # entries.txt. The checker cannot judge whether an entry was examined well,
+    # only that every listed entry is accounted for and that unexamined ones
+    # are not hidden behind an all-COVERED table.
+    has_entry_table=0
+    if grep -Eq '^##[[:space:]]+Entry Reconciliation[[:space:]]*$' "$WORKSPACE/coverage.md"; then
+        has_entry_table=1
+    fi
+    if [ "$has_entry_table" -eq 0 ] && [ -f "$WORKSPACE/entries.txt" ]; then
+        fail "$WORKSPACE/coverage.md: entries.txt exists but coverage.md has no '## Entry Reconciliation' table; hint: paste the rows entry-inventory.sh printed and set each status"
+    fi
+    if [ "$has_entry_table" -eq 1 ]; then
+        entry_list="$WORKSPACE/entries.txt"
+        [ -f "$entry_list" ] || entry_list=/dev/null
+        if ! awk -F '|' '
+            function trim(value) {
+                sub(/^[ \t]+/, "", value)
+                sub(/[ \t]+$/, "", value)
+                return value
+            }
+            function invalid(value, lower) {
+                lower = tolower(trim(value))
+                return lower == "" || lower == "?" ||
+                       lower ~ /^(tbd|unknown)([[:space:]:-]|$)/ ||
+                       lower ~ /^(n\/a|none)([[:space:]:-]|$)/ ||
+                       lower ~ /<[a-z][^<>]*>/
+            }
+            FNR == NR {
+                line = trim($0)
+                if (line != "" && line !~ /^#/) listed[line] = 1
+                next
+            }
+            /^##[[:space:]]+Method-Defined Security Coverage[[:space:]]*$/ { in_method = 1; in_entries = 0; next }
+            /^##[[:space:]]+Entry Reconciliation[[:space:]]*$/ { in_entries = 1; in_method = 0; next }
+            /^##[[:space:]]/ { in_method = 0; in_entries = 0 }
+            in_method && /^\|/ {
+                status = trim($3)
+                if (status == "PARTIAL" || status == "OPEN") limited++
+            }
+            in_entries && /^\|/ {
+                entry = trim($2)
+                status = trim($3)
+                note = trim($4)
+                if (entry ~ /^Entry([[:space:]]|$)/ || entry ~ /^-+$/) next
+                rows++
+                if (status !~ /^(EXAMINED|UNEXAMINED|EXCLUDED|NOT-APPLICABLE)$/) {
+                    printf "entry %s has invalid status %s; use EXAMINED, UNEXAMINED, EXCLUDED or NOT-APPLICABLE\n", entry, status > "/dev/stderr"
+                    errors++
+                }
+                if (invalid(entry) || invalid(note)) {
+                    printf "entry %s requires its coverage row or the reason it was not examined (none, N/A and TBD are not accepted)\n", entry > "/dev/stderr"
+                    errors++
+                }
+                if (status == "UNEXAMINED") unexamined++
+                if (entry ~ /(\.|::)\*$/) {
+                    prefixes[substr(entry, 1, length(entry) - 1)] = 1
+                } else {
+                    seen[entry] = 1
+                }
+            }
+            END {
+                if (rows == 0) {
+                    print "entry reconciliation table requires at least one row; hint: run entry-inventory.sh, or keep one NOT-APPLICABLE row with the reason" > "/dev/stderr"
+                    errors++
+                }
+                for (entry in listed) {
+                    if (entry in seen) continue
+                    matched = 0
+                    for (prefix in prefixes) {
+                        if (index(entry, prefix) == 1) { matched = 1; break }
+                    }
+                    if (!matched) {
+                        missing++
+                        if (missing <= 10) printf "entries.txt lists %s but no row accounts for it\n", entry > "/dev/stderr"
+                    }
+                }
+                if (missing > 10) printf "... and %d more entries without a row\n", missing - 10 > "/dev/stderr"
+                if (missing) {
+                    print "hint: one row per entry, or a Contract.* / module::* row for a group examined or left out together" > "/dev/stderr"
+                    errors++
+                }
+                if (unexamined && !limited) {
+                    printf "%d entries are UNEXAMINED while no method-defined coverage row is PARTIAL or OPEN; a surface with unexamined entries is PARTIAL\n", unexamined > "/dev/stderr"
+                    errors++
+                }
+                if (errors) exit 1
+            }
+        ' "$entry_list" "$WORKSPACE/coverage.md"; then
+            fail "$WORKSPACE/coverage.md: entry reconciliation validation failed"
         fi
     fi
     # The bundled atlas is one discovery/coverage method, not a mandatory way to
@@ -1395,7 +1509,7 @@ if [ "$HAS_CONFIRMED_DEPLOYED" -eq 1 ]; then
         require_table_substantive_field "$WORKSPACE/target-lock.md" "Deployed bytecode / package hash"
     fi
     if [ "$MODE" = "final" ]; then
-        validate_deployed_identity_format "$TARGET_CHAIN" "$TARGET_DEPLOYMENT" "$TARGET_DEPLOYED_HASH"
+        validate_deployed_identity_format "${FORMAT_CHAIN:-$TARGET_CHAIN}" "$TARGET_DEPLOYMENT" "$TARGET_DEPLOYED_HASH"
     fi
 fi
 
@@ -1704,23 +1818,33 @@ if [ -d "$WORKSPACE/triage/candidates" ]; then
                         esac
                     fi
                     case "$state_anchor_kind" in
-                        BLOCK|SLOT|TRANSACTION|OBJECT-VERSIONS|STATE-ROOT|SNAPSHOT|DEPLOYMENT-VERSION|SOURCE-REVISION|PRE-DEPLOYMENT|OTHER-PINNED) ;;
+                        BLOCK|SLOT|LEDGER|TRANSACTION|OBJECT-VERSIONS|STATE-ROOT|SNAPSHOT|DEPLOYMENT-VERSION|SOURCE-REVISION|PRE-DEPLOYMENT|OTHER-PINNED) ;;
                         *) fail "$reproducer: invalid State anchor kind '$state_anchor_kind'" ;;
                     esac
                     if printf '%s\n' "$state_anchor_value" | grep -Eiq '(^|[^[:alnum:]_])(latest|head)([^[:alnum:]_]|$)'; then
                         fail "$reproducer: State anchor value must be pinned, not latest/head"
                     fi
                     case "$state_anchor_kind" in
-                        BLOCK|SLOT)
+                        BLOCK|SLOT|LEDGER)
                             if ! printf '%s\n' "$state_anchor_value" | grep -Eq '^[1-9][0-9]*$'; then
                                 fail "$reproducer: $state_anchor_kind State anchor value must be a positive integer"
                             fi
                             ;;
                         TRANSACTION)
-                            case "${TARGET_CHAIN:-}" in
+                            case "${FORMAT_CHAIN:-${TARGET_CHAIN:-}}" in
+                                no-native-format)
+                                    if [ -z "$state_anchor_value" ]; then
+                                        fail "$reproducer: TRANSACTION anchor must name the transaction in the chain's own format"
+                                    fi
+                                    ;;
                                 solana)
                                     if ! printf '%s\n' "$state_anchor_value" | grep -Eq '^[1-9A-HJ-NP-Za-km-z]{64,100}$'; then
                                         fail "$reproducer: Solana TRANSACTION anchor must be a base58 transaction signature"
+                                    fi
+                                    ;;
+                                stellar)
+                                    if ! printf '%s\n' "$state_anchor_value" | grep -Eq '^[0-9a-fA-F]{64}$'; then
+                                        fail "$reproducer: Stellar TRANSACTION anchor must be a 64-character hexadecimal transaction hash"
                                     fi
                                     ;;
                                 sui)

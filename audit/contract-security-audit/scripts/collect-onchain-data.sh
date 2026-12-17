@@ -132,6 +132,19 @@ MIN_TIMELOCK_LABEL="48h"
 if is_l2_chain "$CHAIN"; then
     MIN_TIMELOCK_SECONDS=86400
     MIN_TIMELOCK_LABEL="24h (L2)"
+elif command -v python3 &>/dev/null && [ -f "$SKILL_DIR/config/chains.json" ] && \
+     ! python3 -I - "$SKILL_DIR/config/chains.json" "$(to_lower "$CHAIN")" <<'PY' >/dev/null 2>&1
+import json, sys
+cfg = json.load(open(sys.argv[1], encoding="utf-8"))
+chain = sys.argv[2]
+known = chain in cfg or any(
+    isinstance(v, dict) and chain in [str(a).lower() for a in v.get("aliases", [])]
+    for v in cfg.values())
+raise SystemExit(0 if known else 1)
+PY
+then
+    # Not guessed: an unconfigured chain is not assumed to be an L1 or an L2.
+    MIN_TIMELOCK_LABEL="48h (chain not in chains.json: whether it is an L2 is not known, so the L1 threshold is shown)"
 fi
 
 {

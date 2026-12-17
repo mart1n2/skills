@@ -5,10 +5,22 @@
 # methodology + chain-specific metrics references.
 #
 # Usage:
-#   init-workspace.sh <protocol> <chain> [profile]
+#   init-workspace.sh [--model evm|none] <protocol> <chain> [profile]
 # Example:
 #   init-workspace.sh morpho-blue ethereum
 #   init-workspace.sh my-vault arbitrum pre-deploy
+#   init-workspace.sh --model evm my-vault unichain     # EVM chain with no config entry
+#   init-workspace.sh --model none my-amm aptos         # no bundled native reference
+#
+# The execution model decides which native reference applies, and a reference
+# is applied only to the model it was written for. A configured chain takes its
+# model from chains.json. For any other chain the auditor declares it:
+#   --model evm   the chain runs EVM bytecode; the EVM reference applies and its
+#                 deviations from Ethereum are recorded as an open assumption
+#   --model none  no bundled reference fits; none is loaded, and the workspace
+#                 records that as a coverage limitation
+# The script never guesses a model from a chain name and never lends one
+# model's playbook or catalog to another.
 #
 # Profiles choose defaults and templates for the kind of engagement; they never
 # relax a gate (SKILL.md "Engagement profiles"):
@@ -22,8 +34,30 @@
 
 set -euo pipefail
 
-PROTOCOL="${1:?Usage: init-workspace.sh <protocol> <chain> [design|pre-deploy|delta|deployed|external]}"
-CHAIN="${2:?Missing chain (ethereum|arbitrum|optimism|base|polygon|bsc|solana|sui|...)}"
+DECLARED_MODEL=""
+POSITIONAL=()
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --model)
+            DECLARED_MODEL="${2:?--model needs a value: evm or none}"
+            shift 2 ;;
+        --model=*)
+            DECLARED_MODEL="${1#--model=}"
+            shift ;;
+        *)
+            POSITIONAL+=("$1")
+            shift ;;
+    esac
+done
+set -- ${POSITIONAL[@]+"${POSITIONAL[@]}"}
+case "$DECLARED_MODEL" in
+    ""|evm|none) ;;
+    *)  echo "ERROR: --model must be evm or none (Solana, Sui and Stellar are selected by their chain name): $DECLARED_MODEL" >&2
+        exit 2 ;;
+esac
+
+PROTOCOL="${1:?Usage: init-workspace.sh [--model evm|none] <protocol> <chain> [design|pre-deploy|delta|deployed|external]}"
+CHAIN="${2:?Missing chain (ethereum|arbitrum|optimism|base|polygon|bsc|solana|sui|stellar|...)}"
 PROFILE="${3:-deployed}"
 
 if [[ ! "$PROTOCOL" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
@@ -144,17 +178,29 @@ else
     exit 2
 fi
 
+MODEL_SOURCE="chains.json"
 if [ -z "$RESOLVED_CHAIN" ]; then
-    echo "ERROR: unsupported or ambiguous chain '$CHAIN'; add one canonical config entry before auditing." >&2
-    exit 2
+    if [[ ! "$CHAIN" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+        echo "ERROR: chain must be lowercase kebab-case (letters, digits, hyphens): $CHAIN" >&2
+        exit 2
+    fi
+    if [ -z "$DECLARED_MODEL" ]; then
+        echo "ERROR: chain '$CHAIN' has no entry in config/chains.json, so its execution model is not known and is not guessed." >&2
+        echo "       Declare it: --model evm if the chain runs EVM bytecode, --model none if no bundled reference (EVM, Solana, Sui, Stellar) fits." >&2
+        exit 2
+    fi
+    MODEL_SOURCE="declared by the auditor (--model $DECLARED_MODEL); no chains.json entry"
+else
+    CHAIN="$RESOLVED_CHAIN"
 fi
-CHAIN="$RESOLVED_CHAIN"
 
 # Determine native audit resources from the chain entry itself. EVM chains are
 # the entries with a numeric chain_id and an explorer API; non-EVM entries name
 # their own metrics/playbook files. Fail closed rather than silently applying
 # the wrong chain model: a Sui object-model playbook is not an Aptos playbook.
-if command -v jq >/dev/null 2>&1; then
+if [ -z "$RESOLVED_CHAIN" ]; then
+    CHAIN_CLASS_INFO="$DECLARED_MODEL"
+elif command -v jq >/dev/null 2>&1; then
     CHAIN_CLASS_INFO="$(jq -r --arg chain "$CHAIN" '
         .[$chain]
         | if (.production_supported // true) == false then "unsupported"
@@ -181,25 +227,66 @@ PY
 )"
 fi
 
+# A configured chain's model is a fact of its entry. A declaration that
+# contradicts it is the mismatch this gate exists to stop, so it is refused
+# rather than obeyed; a configured chain with no native reference still needs
+# the auditor to say so (--model none) before a workspace exists.
+CONFIG_CLASS="${CHAIN_CLASS_INFO%%$'\t'*}"
+if [ -n "$RESOLVED_CHAIN" ]; then
+    case "$CONFIG_CLASS" in
+        evm)
+            if [ -n "$DECLARED_MODEL" ] && [ "$DECLARED_MODEL" != "evm" ]; then
+                echo "ERROR: chain '$CHAIN' is configured as EVM; --model $DECLARED_MODEL contradicts config/chains.json." >&2
+                exit 2
+            fi ;;
+        native)
+            if [ -n "$DECLARED_MODEL" ]; then
+                echo "ERROR: chain '$CHAIN' has its own native reference; --model $DECLARED_MODEL contradicts config/chains.json." >&2
+                exit 2
+            fi ;;
+        *)
+            if [ "$DECLARED_MODEL" != "none" ]; then
+                echo "ERROR: chain '$CHAIN' has no bundled native reference, and another model's playbook is not a substitute." >&2
+                echo "       To audit it without one, pass --model none; the workspace records the missing reference as a limitation." >&2
+                exit 2
+            fi
+            CHAIN_CLASS_INFO="none"
+            MODEL_SOURCE="chains.json lists no native reference; acknowledged with --model none" ;;
+    esac
+fi
+
 case "$CHAIN_CLASS_INFO" in
     evm)
-        METRICS="metrics-evm.md"; PLAYBOOK="inline in methodology.md" ;;
+        EXEC_MODEL="evm"
+        METRICS="metrics-evm.md"; PLAYBOOK="inline in methodology.md"
+        METRICS_LINE="$SKILL_DIR/references/$METRICS" ;;
     native*)
+        EXEC_MODEL="$CHAIN"
         METRICS="$(printf '%s' "$CHAIN_CLASS_INFO" | cut -f2)"
         PLAYBOOK="$(printf '%s' "$CHAIN_CLASS_INFO" | cut -f3)"
         if [ ! -f "$SKILL_DIR/references/$METRICS" ] || [ ! -f "$SKILL_DIR/references/$PLAYBOOK" ]; then
             echo "ERROR: chain '$CHAIN' names references that are not bundled ($METRICS, $PLAYBOOK)." >&2
             exit 2
         fi
-        ;;
+        METRICS_LINE="$SKILL_DIR/references/$METRICS" ;;
+    none)
+        EXEC_MODEL="none"
+        METRICS="none"
+        PLAYBOOK="none bundled for this chain; do not substitute another chain's playbook. Chain semantics come from the chain's own primary documentation and source"
+        METRICS_LINE="none bundled for this chain; do not substitute another chain's catalog" ;;
     *)
-        if [ "$CHAIN" = "aptos" ]; then
-            echo "ERROR: Aptos is not production-supported: no native Aptos playbook or PoC harness." >&2
-        else
-            echo "ERROR: unsupported chain '$CHAIN'; add a complete config entry (and a native playbook for non-EVM chains) before auditing." >&2
-        fi
+        echo "ERROR: could not determine the execution model of chain '$CHAIN'." >&2
         exit 2 ;;
 esac
+
+# What the declaration leaves unverified goes into coverage.md as an open
+# assumption, so it reaches the report as a limitation unless it is resolved.
+MODEL_ASSUMPTION=""
+if [ -z "$RESOLVED_CHAIN" ] && [ "$EXEC_MODEL" = "evm" ]; then
+    MODEL_ASSUMPTION="| OA-MODEL | Chain '$CHAIN' was declared EVM by the auditor and has no chains.json entry. Its deviations from Ethereum (opcodes and EVM version, precompiles and system contracts, gas and fee rules, account or transaction types, sequencer or bridge trust) are not established | every claim that relies on Ethereum-equivalent execution | establish each deviation from the chain's own documentation or state, or bound the claim to what was run on this chain | TBD |"
+elif [ "$EXEC_MODEL" = "none" ]; then
+    MODEL_ASSUMPTION="| OA-MODEL | No bundled native reference for chain '$CHAIN': no playbook and no known-pattern catalog were available, and none from another execution model was applied | recall over the whole scope (confirmed findings rest on their own evidence) | state in the report that discovery had no chain-native catalog to cross-check against; cite the primary chain documentation each semantic claim relies on | yes |"
+fi
 
 # An existing workspace is bound to one canonical chain. Refuse to rewrite only
 # the README while leaving chain-specific scope and artifacts behind.
@@ -258,8 +345,9 @@ Profile: $PROFILE — $PROFILE_NOTE
 ## References (read these first)
 - Methodology (chain-agnostic): $SKILL_DIR/references/methodology.md
 - Candidate triage and validation: $SKILL_DIR/references/triage.md
+- Execution model: $EXEC_MODEL — $MODEL_SOURCE
 - Native playbook: $PLAYBOOK
-- Chain metrics: $SKILL_DIR/references/$METRICS
+- Chain metrics: $METRICS_LINE
 
 ## Layout
 - contracts/       — fetched source
@@ -600,6 +688,8 @@ Each finding:
 
 EOF
 
+COVERAGE_IS_NEW=1
+[ -f "$WORKSPACE/coverage.md" ] && COVERAGE_IS_NEW=0
 [ -f "$WORKSPACE/coverage.md" ] || cat > "$WORKSPACE/coverage.md" <<'EOF'
 # Coverage & Closure
 
@@ -610,6 +700,9 @@ EOF
 > A COVERED row names what its evidence ran against (mock, fork or deployed
 > state); a third-party surface exercised only on the project's own stand-ins
 > is PARTIAL, with the missing source comparison or fork check as limitation.
+> Before a verdict, reconcile the rows against the scope's state-changing
+> external entries: an entry no row examined is named as unexamined and its
+> surface is PARTIAL.
 > Keep the two `##` headings below verbatim; the final gate requires numeric
 > counts that reconcile to the workspace (Reviewed + Open = Expected) and does
 > not accept none, N/A or TBD in any cell.
@@ -651,6 +744,22 @@ EOF
 |---------------------------|----------------------------------------------------------|--------|--------------------|------------------------------------|
 | TBD | TBD | OPEN | TBD | TBD |
 
+## Entry Reconciliation
+
+> Coverage against a list the audit did not choose: the scope's state-changing
+> external entries. `entry-inventory.sh <source> <workspace>` writes
+> entries.txt and prints these rows; the checker then requires every listed
+> entry to have a row here. Status is `EXAMINED` (name the coverage row or
+> candidate whose evidence examined it), `UNEXAMINED` (say why), `EXCLUDED`
+> (out of scope, with the scope reason) or `NOT-APPLICABLE`. A `Contract.*` or
+> `module::*` row accounts for a whole group treated alike. While any entry is
+> UNEXAMINED, some coverage row above is PARTIAL or OPEN. A design review with
+> no code keeps one NOT-APPLICABLE row with the reason.
+
+| Entry (contract.function / instruction) | Status | Coverage row, or why not examined |
+|------------------------------------------|--------|------------------------------------|
+| TBD | UNEXAMINED | TBD |
+
 ## Candidate Limitations
 
 > Every INCONCLUSIVE candidate has exactly one row. Candidates classified
@@ -665,6 +774,9 @@ EOF
 | ID | Question / blocker | Affected scope or funds | Required next step | Reported as limitation? |
 |----|--------------------|-------------------------|--------------------|-------------------------|
 EOF
+if [ "$COVERAGE_IS_NEW" -eq 1 ] && [ -n "$MODEL_ASSUMPTION" ]; then
+    printf '%s\n' "$MODEL_ASSUMPTION" >> "$WORKSPACE/coverage.md"
+fi
 if [ "$PROFILE" = "delta" ] && ! grep -Fq '## Reconciled Changes From the Prior Review Baseline' "$WORKSPACE/coverage.md"; then
     cat >> "$WORKSPACE/coverage.md" <<'EOF'
 

@@ -601,6 +601,29 @@ stand-in compared with the protocol's source, or a fork test that asserts what
 the protocol recorded). A blanket limitation elsewhere in the file does not
 lift such a row to `COVERED`.
 
+**Coverage is reconciled against a list the audit did not choose.** The rows
+of the coverage table are the surfaces the audit selected, so a table whose
+rows are all `COVERED` says nothing about what was never selected. Before a
+verdict over a scope, take that scope's state-changing external entries from
+the build artifacts or the source (EVM: `external` and `public` functions of
+each in-scope contract, inherited ones included; Solana: instructions; Sui:
+`public` and `entry` functions) and reconcile them: each entry either maps to
+a coverage row whose evidence examined it, or is named in `coverage.md` as
+unexamined. An entry that no report names was not examined, whatever the
+status of the surface it sits in; a surface with unexamined entries is
+`PARTIAL` and names them in its limitation cell. The entry list is a floor,
+not the whole obligation: it does not list flows, economic assumptions or
+dependency failures.
+
+`entry-inventory.sh` produces the list (`entries.txt`) from compiled
+artifacts, or from a pattern match that it labels a lower bound, and prints
+rows for the "Entry Reconciliation" table of `coverage.md`. Where that table
+or `entries.txt` exists the checker requires a row for every listed entry
+(one each, or a `Contract.*` row for a group treated alike), a valid status,
+and a `PARTIAL` or `OPEN` coverage row while any entry is `UNEXAMINED`. It
+cannot tell whether an entry marked `EXAMINED` was examined well; the row
+names the evidence so a reviewer can.
+
 **An operation that spans steps is a coverage obligation of its own.** Where
 an operation completes in several transactions that no call links, because a
 bot, a keeper, an operator following a runbook or a user issues each one,

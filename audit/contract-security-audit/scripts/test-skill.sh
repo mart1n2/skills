@@ -3,6 +3,9 @@
 
 set -euo pipefail
 
+# The suite never uses the network: the compiler check reads no live list.
+export COMPILER_ADVISORIES=offline
+
 SKILL_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/contract-audit-test.XXXXXX")"
 trap 'rm -rf "$TMP_ROOT"' EXIT HUP INT TERM
@@ -847,6 +850,157 @@ for identity_file in scope.md target-lock.md; do
     mv "$TMP_ROOT/audit-workspace/evm-demo/$identity_file.native-valid" \
         "$TMP_ROOT/audit-workspace/evm-demo/$identity_file"
 done
+
+# Identifier shapes belong to an execution model. A workspace bound to no
+# native reference is not judged by the EVM address format, and it still needs
+# a deployment identifier of its own.
+cp "$TMP_ROOT/audit-workspace/evm-demo/README.md" \
+    "$TMP_ROOT/audit-workspace/evm-demo/README.md.model-valid"
+sed 's/^- Execution model: .*/- Execution model: none — test/' \
+    "$TMP_ROOT/audit-workspace/evm-demo/README.md.model-valid" \
+    > "$TMP_ROOT/audit-workspace/evm-demo/README.md"
+grep -Fq -- '- Execution model: none' "$TMP_ROOT/audit-workspace/evm-demo/README.md"
+for identity_file in scope.md target-lock.md; do
+    cp "$TMP_ROOT/audit-workspace/evm-demo/$identity_file" \
+        "$TMP_ROOT/audit-workspace/evm-demo/$identity_file.native-valid"
+    sed 's/0x1111111111111111111111111111111111111111/0x1234/g' \
+        "$TMP_ROOT/audit-workspace/evm-demo/$identity_file.native-valid" \
+        > "$TMP_ROOT/audit-workspace/evm-demo/$identity_file"
+done
+if ! bash "$SKILL_DIR/scripts/triage-check.sh" \
+    "$TMP_ROOT/audit-workspace/evm-demo" >"$TMP_ROOT/model-none.log" 2>&1; then
+    if grep -Fq 'EVM identity requires' "$TMP_ROOT/model-none.log"; then
+        printf 'Workspace with no native reference was judged by the EVM address format.\n' >&2
+        exit 1
+    fi
+fi
+for identity_file in scope.md target-lock.md; do
+    mv "$TMP_ROOT/audit-workspace/evm-demo/$identity_file.native-valid" \
+        "$TMP_ROOT/audit-workspace/evm-demo/$identity_file"
+done
+mv "$TMP_ROOT/audit-workspace/evm-demo/README.md.model-valid" \
+    "$TMP_ROOT/audit-workspace/evm-demo/README.md"
+
+# ---------------------------------------------------------------------------
+# Stellar (Soroban) is its own execution model: its own references, its own
+# identifier shapes, its own entry inventory, its own incident file.
+# ---------------------------------------------------------------------------
+(
+    cd "$TMP_ROOT"
+    init="$SKILL_DIR/scripts/init-workspace.sh"
+    bash "$init" stellar-demo stellar >/dev/null
+    grep -Fq -- '- Execution model: stellar' audit-workspace/stellar-demo/README.md
+    grep -Fq 'playbook-stellar.md' audit-workspace/stellar-demo/README.md
+    grep -Fq 'metrics-stellar.md' audit-workspace/stellar-demo/README.md
+    if grep -Eq 'metrics-(evm|sui|solana)\.md|playbook-(sui|solana)\.md' audit-workspace/stellar-demo/README.md; then
+        printf 'A Stellar workspace points at another execution model reference.\n' >&2
+        exit 1
+    fi
+    if grep -Fq 'OA-MODEL' audit-workspace/stellar-demo/coverage.md; then
+        printf 'A Stellar workspace was given a model assumption row.\n' >&2
+        exit 1
+    fi
+    # The alias binds to the canonical name, and a contradicting model is refused.
+    bash "$init" soroban-demo soroban >/dev/null
+    grep -Fq '(stellar)' audit-workspace/soroban-demo/README.md
+    for spec in "--model evm stellar-evm stellar" "--model none stellar-none stellar"; do
+        # shellcheck disable=SC2086
+        if bash "$init" $spec >/dev/null 2>&1; then
+            printf 'Mismatched model declaration unexpectedly accepted: %s\n' "$spec" >&2
+            exit 1
+        fi
+    done
+)
+for stellar_file in references/playbook-stellar.md references/metrics-stellar.md \
+    templates/stellar/README.md templates/stellar/exploit_auth_and_amount.rs \
+    templates/stellar/snapshot_replay.sh; do
+    test -s "$SKILL_DIR/$stellar_file"
+done
+grep -Fq 'playbook-stellar.md' "$SKILL_DIR/SKILL.md"
+if bash "$SKILL_DIR/templates/stellar/snapshot_replay.sh" 0x1234 "$TMP_ROOT/stellar-snap" >/dev/null 2>&1; then
+    printf 'snapshot_replay accepted a non-Stellar contract ID.\n' >&2
+    exit 1
+fi
+test ! -e "$TMP_ROOT/stellar-snap"
+
+# Identifier shapes follow the workspace's chain: a deployed Stellar claim
+# needs a contract strkey, and an EVM address is not one.
+STELLAR_CONTRACT_ID=CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4
+for identity_file in scope.md target-lock.md; do
+    cp "$TMP_ROOT/audit-workspace/evm-demo/$identity_file" \
+        "$TMP_ROOT/audit-workspace/evm-demo/$identity_file.stellar-valid"
+    sed -e 's/^| Chain | ethereum |/| Chain | stellar |/' \
+        "$TMP_ROOT/audit-workspace/evm-demo/$identity_file.stellar-valid" \
+        > "$TMP_ROOT/audit-workspace/evm-demo/$identity_file"
+done
+if grep -Fq '| Chain | stellar |' "$TMP_ROOT/audit-workspace/evm-demo/target-lock.md"; then
+    if bash "$SKILL_DIR/scripts/triage-check.sh" \
+        "$TMP_ROOT/audit-workspace/evm-demo" >"$TMP_ROOT/stellar-id.log" 2>&1; then
+        printf 'An EVM address passed as a Stellar deployment identity.\n' >&2
+        exit 1
+    fi
+    grep -Fq 'CONFIRMED-DEPLOYED Stellar identity requires a contract ID' "$TMP_ROOT/stellar-id.log"
+    for identity_file in scope.md target-lock.md; do
+        sed -e "s/0x1111111111111111111111111111111111111111/$STELLAR_CONTRACT_ID/g" \
+            "$TMP_ROOT/audit-workspace/evm-demo/$identity_file" \
+            > "$TMP_ROOT/audit-workspace/evm-demo/$identity_file.tmp"
+        mv "$TMP_ROOT/audit-workspace/evm-demo/$identity_file.tmp" \
+            "$TMP_ROOT/audit-workspace/evm-demo/$identity_file"
+    done
+    bash "$SKILL_DIR/scripts/triage-check.sh" \
+        "$TMP_ROOT/audit-workspace/evm-demo" >"$TMP_ROOT/stellar-id.log" 2>&1 || true
+    if grep -Fq 'Stellar identity requires a contract ID' "$TMP_ROOT/stellar-id.log"; then
+        printf 'A well-formed Stellar contract ID was rejected.\n' >&2
+        exit 1
+    fi
+else
+    printf 'Stellar identity fixture could not be prepared: Chain row not found.\n' >&2
+    exit 1
+fi
+for identity_file in scope.md target-lock.md; do
+    mv "$TMP_ROOT/audit-workspace/evm-demo/$identity_file.stellar-valid" \
+        "$TMP_ROOT/audit-workspace/evm-demo/$identity_file"
+done
+bash "$SKILL_DIR/scripts/triage-check.sh" "$TMP_ROOT/audit-workspace/evm-demo" >/dev/null
+
+# Soroban entries: every pub fn of a #[contractimpl] block, nothing else.
+mkdir -p "$TMP_ROOT/ei-stellar/src" "$TMP_ROOT/ei-stellar/ws"
+cat > "$TMP_ROOT/ei-stellar/src/lib.rs" <<'RS'
+#[contract]
+pub struct Vault;
+// pub fn commented(env: Env) {}
+#[contractimpl]
+impl Vault {
+    pub fn __constructor(env: Env, admin: Address) {}
+    pub fn deposit(env: Env, from: Address, amount: i128) { if amount > 0 { helper(&env); } }
+    pub fn balance(env: Env, who: Address) -> i128 { 0 }
+    fn private_fn(env: &Env) {}
+}
+pub fn helper(env: &Env) {}
+#[contractimpl]
+impl CustomAccountInterface for Wallet {
+    pub fn __check_auth(env: Env, payload: Hash<32>) {}
+}
+RS
+bash "$SKILL_DIR/scripts/entry-inventory.sh" "$TMP_ROOT/ei-stellar/src" "$TMP_ROOT/ei-stellar/ws" >/dev/null 2>&1
+for expected in 'Vault::__constructor' 'Vault::deposit' 'Vault::balance' 'Wallet::__check_auth'; do
+    grep -Fxq "$expected" "$TMP_ROOT/ei-stellar/ws/entries.txt"
+done
+if grep -Eq 'helper|private_fn|commented' "$TMP_ROOT/ei-stellar/ws/entries.txt"; then
+    printf 'entry-inventory listed a Soroban function outside a contract impl.\n' >&2
+    exit 1
+fi
+
+# Stellar incidents get their own file, not the Solana or the catch-all one.
+printf '%s\n' '[{"date": 1790000000, "name": "Soroban Pool", "classification": "Protocol Logic", "technique": "Y", "amount": 7, "chain": ["Stellar"], "language": "Rust", "targetType": "DeFi Protocol", "description": "d"}]' \
+    > "$TMP_ROOT/hacks-stellar.json"
+HACKS_JSON="$TMP_ROOT/hacks-stellar.json" bash "$SKILL_DIR/scripts/refresh-hacks.sh" 2026-01-01 "$TMP_ROOT/hacks-stellar" >/dev/null
+grep -Fq 'Soroban Pool' "$TMP_ROOT/hacks-stellar/stellar.md"
+if grep -Fq 'Soroban Pool' "$TMP_ROOT/hacks-stellar/solana.md" "$TMP_ROOT/hacks-stellar/other.md"; then
+    printf 'A Stellar incident was filed under another execution model.\n' >&2
+    exit 1
+fi
+
 
 # Every accepted-claim layer must bind the exact current target lock. A stale
 # digest in any one layer is independently fatal.
@@ -1846,6 +2000,64 @@ expect_gate_failure 'An unknown operational-flow status unexpectedly passed.' \
 mv "$DEMO_WS/coverage.md.flows" "$DEMO_WS/coverage.md"
 bash "$SKILL_DIR/scripts/triage-check.sh" --report "$DEMO_WS" >/dev/null
 
+# Entry reconciliation is coverage against a list the audit did not choose:
+# every line of entries.txt needs a row, an unexamined entry cannot sit under
+# an all-COVERED table, and a workspace without the table or the list is not
+# checked.
+cp "$DEMO_WS/coverage.md" "$DEMO_WS/coverage.md.entries"
+set_entry_rows() {
+    {
+        cat "$DEMO_WS/coverage.md.entries"
+        printf '\n## Entry Reconciliation\n\n'
+        printf '| Entry (contract.function / instruction) | Status | Coverage row, or why not examined |\n'
+        printf '|---|---|---|\n'
+        [ "$#" -eq 0 ] || printf '%s\n' "$@"
+    } > "$DEMO_WS/coverage.md"
+}
+printf '# Entry inventory. Method: forge-abi.\nVault.deposit(uint256)\nVault.setFee(uint256)\nOracle.update()\n' \
+    > "$DEMO_WS/entries.txt"
+expect_gate_failure 'entries.txt without a reconciliation table unexpectedly passed.' \
+    "entries.txt exists but coverage.md has no '## Entry Reconciliation' table"
+set_entry_rows \
+    '| Vault.deposit(uint256) | EXAMINED | fixture coverage row for the vault |' \
+    '| Vault.setFee(uint256) | EXAMINED | fixture coverage row for the vault |' \
+    '| Oracle.update() | EXCLUDED | oracle adapter is out of scope in this fixture |'
+bash "$SKILL_DIR/scripts/triage-check.sh" --report "$DEMO_WS" >/dev/null
+set_entry_rows \
+    '| Vault.* | EXAMINED | fixture coverage row for the vault |' \
+    '| Oracle.update() | EXCLUDED | oracle adapter is out of scope in this fixture |'
+bash "$SKILL_DIR/scripts/triage-check.sh" --report "$DEMO_WS" >/dev/null
+set_entry_rows \
+    '| Vault.deposit(uint256) | EXAMINED | fixture coverage row for the vault |' \
+    '| Oracle.update() | EXCLUDED | oracle adapter is out of scope in this fixture |'
+expect_gate_failure 'An entry with no row unexpectedly passed.' \
+    'entries.txt lists Vault.setFee(uint256) but no row accounts for it'
+set_entry_rows \
+    '| Vault.* | EXAMINED | fixture coverage row for the vault |' \
+    '| Oracle.update() | SOUND | looked fine |'
+expect_gate_failure 'An unknown entry status unexpectedly passed.' \
+    'entry Oracle.update() has invalid status SOUND'
+set_entry_rows \
+    '| Vault.* | EXAMINED | TBD |' \
+    '| Oracle.update() | EXCLUDED | oracle adapter is out of scope in this fixture |'
+expect_gate_failure 'A placeholder entry note unexpectedly passed.' \
+    'entry Vault.* requires its coverage row or the reason it was not examined'
+set_entry_rows
+expect_gate_failure 'An empty entry table unexpectedly passed.' \
+    'entry reconciliation table requires at least one row'
+set_entry_rows \
+    '| Vault.* | EXAMINED | fixture coverage row for the vault |' \
+    '| Oracle.update() | UNEXAMINED | budget ended before the oracle adapter |'
+if grep -Eq '^\|[^|]*\|[[:space:]]*(PARTIAL|OPEN)[[:space:]]*\|' "$DEMO_WS/coverage.md.entries"; then
+    bash "$SKILL_DIR/scripts/triage-check.sh" --report "$DEMO_WS" >/dev/null
+else
+    expect_gate_failure 'An unexamined entry under an all-COVERED table unexpectedly passed.' \
+        'entries are UNEXAMINED while no method-defined coverage row is PARTIAL or OPEN'
+fi
+rm -f "$DEMO_WS/entries.txt"
+mv "$DEMO_WS/coverage.md.entries" "$DEMO_WS/coverage.md"
+bash "$SKILL_DIR/scripts/triage-check.sh" --report "$DEMO_WS" >/dev/null
+
 # --run-poc tests the proof, not its record: a manifest's Rerun command must
 # exit 0 and print its recorded expected output. A manifest without one is a
 # review-procedure package and is reported, not failed.
@@ -2081,6 +2293,7 @@ fi
     grep -Fq '## Deployment Reconciliation' audit-workspace/prof-deployed/target-lock.md
     for profile in design pre-deploy delta deployed external; do
         test "$(grep -c '^## Operational Flows$' "audit-workspace/prof-$profile/coverage.md")" -eq 1
+        test "$(grep -c '^## Entry Reconciliation$' "audit-workspace/prof-$profile/coverage.md")" -eq 1
     done
     grep -Fq '## Deployment Reconciliation' audit-workspace/prof-external/target-lock.md
     ! grep -Fq '## Deployment Reconciliation' audit-workspace/prof-pre-deploy/target-lock.md
@@ -2111,6 +2324,195 @@ if (cd "$TMP_ROOT" && bash "$SKILL_DIR/scripts/init-workspace.sh" aptos-demo apt
     exit 1
 fi
 test ! -e "$TMP_ROOT/audit-workspace/aptos-demo"
+
+# The execution model is declared or configured, never guessed, and one
+# model's reference is never lent to another.
+(
+    cd "$TMP_ROOT"
+    init="$SKILL_DIR/scripts/init-workspace.sh"
+
+    # No native reference: allowed once acknowledged, with nothing borrowed.
+    bash "$init" --model none aptos-demo aptos >/dev/null
+    grep -Fq -- '- Execution model: none' audit-workspace/aptos-demo/README.md
+    if grep -Eq 'metrics-(sui|evm|solana)\.md|playbook-(sui|solana)\.md' audit-workspace/aptos-demo/README.md; then
+        printf 'A workspace with no native reference points at another model reference.\n' >&2
+        exit 1
+    fi
+    grep -Fq '| OA-MODEL | No bundled native reference' audit-workspace/aptos-demo/coverage.md
+
+    # A chain with no config entry is refused until its model is declared.
+    if bash "$init" newchain-demo newchain >"$TMP_ROOT/model.log" 2>&1; then
+        printf 'An unconfigured chain was accepted without a declared model.\n' >&2
+        exit 1
+    fi
+    grep -Fq 'is not guessed' "$TMP_ROOT/model.log"
+    test ! -e audit-workspace/newchain-demo
+
+    bash "$init" --model evm newchain-demo newchain pre-deploy >/dev/null
+    grep -Fq -- '- Execution model: evm' audit-workspace/newchain-demo/README.md
+    grep -Fq 'metrics-evm.md' audit-workspace/newchain-demo/README.md
+    grep -Fq '| OA-MODEL | Chain '"'"'newchain'"'"' was declared EVM' audit-workspace/newchain-demo/coverage.md
+
+    bash "$init" --model none cairo-demo starknet >/dev/null
+    grep -Fq -- '- Execution model: none' audit-workspace/cairo-demo/README.md
+
+    # A configured chain carries no open model assumption.
+    if grep -Fq 'OA-MODEL' audit-workspace/mezo-demo/coverage.md; then
+        printf 'A configured chain was given a model assumption row.\n' >&2
+        exit 1
+    fi
+
+    # Declarations that contradict the configuration are the mismatch itself.
+    for spec in "--model none eth-none ethereum" "--model evm sol-evm solana" \
+                "--model evm sui-evm sui" "--model evm aptos-evm aptos" \
+                "--model sui foo-sui foo"; do
+        # shellcheck disable=SC2086
+        if bash "$init" $spec >/dev/null 2>&1; then
+            printf 'Mismatched model declaration unexpectedly accepted: %s\n' "$spec" >&2
+            exit 1
+        fi
+    done
+    for leftover in eth-none sol-evm sui-evm aptos-evm foo-sui; do
+        test ! -e "audit-workspace/$leftover"
+    done
+)
+
+# ---------------------------------------------------------------------------
+# An unconfigured EVM chain is declared to the source fetcher, never guessed,
+# and a declaration cannot contradict the configuration. (Refusal paths only:
+# the suite does not use the network.)
+# ---------------------------------------------------------------------------
+FETCH_ADDR=0x1111111111111111111111111111111111111111
+fetch_refused() {
+    fetch_chain="$1"
+    fetch_expected="$2"
+    shift 2
+    if env "$@" bash "$SKILL_DIR/scripts/fetch-source.sh" "$FETCH_ADDR" \
+        "$fetch_chain" "$TMP_ROOT/fetch-refused/contracts" >"$TMP_ROOT/fetch-refused.log" 2>&1; then
+        printf 'fetch-source accepted a case it must refuse (%s).\n' "$fetch_expected" >&2
+        exit 1
+    fi
+    if ! grep -Fq "$fetch_expected" "$TMP_ROOT/fetch-refused.log"; then
+        printf 'fetch-source refusal lacks: %s\n' "$fetch_expected" >&2
+        sed -n '1,20p' "$TMP_ROOT/fetch-refused.log" >&2
+        exit 1
+    fi
+}
+fetch_refused newchain 'no EVM_CHAIN_ID was declared' EVM_CHAIN_ID=
+fetch_refused newchain 'must be a positive integer' EVM_CHAIN_ID=abc
+fetch_refused ethereum 'contradicts config/chains.json' EVM_CHAIN_ID=5
+fetch_refused solana 'non-EVM chain' EVM_CHAIN_ID=5
+fetch_refused newchain 'EXPLORER_TYPE must be' EVM_CHAIN_ID=4242 EXPLORER_TYPE=other
+
+# ---------------------------------------------------------------------------
+# Catalog upkeep: incidents since a date, split by execution model, with
+# off-chain incidents left out and third-party text made table-safe.
+# ---------------------------------------------------------------------------
+HACKS_FIXTURE="$TMP_ROOT/hacks.json"
+cat > "$HACKS_FIXTURE" <<'JSON'
+[
+ {"date": 1700000000, "name": "Old One", "classification": "Protocol Logic", "technique": "X", "amount": 5, "chain": ["Ethereum"], "language": "Solidity", "targetType": "DeFi Protocol", "description": "old"},
+ {"date": 1790000000, "name": "Evm | Pipe <b>", "classification": "Oracle Manipulation", "technique": "Spot Price Manipulation", "amount": 2500000, "chain": ["Base"], "language": "Solidity", "targetType": "DeFi Protocol", "description": "line one\nline two"},
+ {"date": 1790000100, "name": "Sol Prog", "classification": "Access Control", "technique": "Arbitrary External Call", "amount": 900000, "chain": ["Solana"], "language": "Rust", "targetType": "DeFi Protocol", "description": "d"},
+ {"date": 1790000200, "name": "Move Pkg", "classification": "Protocol Logic", "technique": "Y", "amount": 1000, "chain": ["Sui"], "language": "Move", "targetType": "DeFi Protocol", "description": "d"},
+ {"date": 1790000300, "name": "Key Loss", "classification": "Key Compromise", "technique": "Private Key Compromised", "amount": 9000000, "chain": ["Ethereum"], "language": "Solidity", "targetType": "DeFi Protocol", "description": "d"},
+ {"date": 1790000400, "name": "Cairo App", "classification": "Protocol Logic", "technique": "Z", "amount": 10, "chain": ["Starknet"], "language": "Cairo", "targetType": "DeFi Protocol", "description": "d"}
+]
+JSON
+HACKS_JSON="$HACKS_FIXTURE" bash "$SKILL_DIR/scripts/refresh-hacks.sh" 2026-01-01 "$TMP_ROOT/hacks-delta" >"$TMP_ROOT/hacks.log"
+grep -Fq 'Since 2026-01-01: 5 incidents' "$TMP_ROOT/hacks.log"
+grep -Fq 'Key Compromise 1' "$TMP_ROOT/hacks.log"
+grep -Fq 'Evm / Pipe ‹b›' "$TMP_ROOT/hacks-delta/evm.md"
+grep -Fq 'line one line two' "$TMP_ROOT/hacks-delta/evm.md"
+grep -Fq 'Sol Prog' "$TMP_ROOT/hacks-delta/solana.md"
+grep -Fq 'Move Pkg' "$TMP_ROOT/hacks-delta/move.md"
+grep -Fq 'Cairo App' "$TMP_ROOT/hacks-delta/other.md"
+if grep -Fq -e 'Old One' -e 'Key Loss' "$TMP_ROOT/hacks-delta"/*.md; then
+    printf 'refresh-hacks kept an incident before the date or an off-chain one.\n' >&2
+    exit 1
+fi
+HACKS_JSON="$HACKS_FIXTURE" bash "$SKILL_DIR/scripts/refresh-hacks.sh" 2026-01-01 "$TMP_ROOT/hacks-all" --all >/dev/null
+grep -Fq 'Key Loss' "$TMP_ROOT/hacks-all/evm.md"
+if HACKS_JSON="$HACKS_FIXTURE" bash "$SKILL_DIR/scripts/refresh-hacks.sh" yesterday "$TMP_ROOT/hacks-bad" >/dev/null 2>&1; then
+    printf 'refresh-hacks accepted a malformed date.\n' >&2
+    exit 1
+fi
+printf 'not json' > "$TMP_ROOT/hacks-broken.json"
+if HACKS_JSON="$TMP_ROOT/hacks-broken.json" bash "$SKILL_DIR/scripts/refresh-hacks.sh" 2026-01-01 "$TMP_ROOT/hacks-bad" >/dev/null 2>&1; then
+    printf 'refresh-hacks accepted a dataset that is not JSON.\n' >&2
+    exit 1
+fi
+
+# ---------------------------------------------------------------------------
+# Compiler check: the official per-version list is the primary source when a
+# copy is available; offline falls back to the curated hints and says so.
+# ---------------------------------------------------------------------------
+mkdir -p "$TMP_ROOT/cc/contracts"
+printf 'pragma solidity 0.8.20;\ncontract A {}\n' > "$TMP_ROOT/cc/contracts/A.sol"
+printf 'pragma solidity 0.8.99;\ncontract B {}\n' > "$TMP_ROOT/cc/contracts/B.sol"
+printf 'pragma solidity 0.8.50;\ncontract C {}\n' > "$TMP_ROOT/cc/contracts/C.sol"
+printf '%s\n' '{"0.8.20": {"bugs": ["FixtureBugOne", "Fixture|Bug<Two>"], "released": "2023-05-10"}, "0.8.50": {"bugs": [], "released": "2026-01-01"}}' \
+    > "$TMP_ROOT/cc/bugs_by_version.json"
+SOLIDITY_BUGS_BY_VERSION_JSON="$TMP_ROOT/cc/bugs_by_version.json" \
+    bash "$SKILL_DIR/scripts/check-compiler.sh" "$TMP_ROOT/cc/contracts" "$TMP_ROOT/cc" >/dev/null
+grep -Fq 'saved copy bugs_by_version.json (newest version listed: 0.8.50)' "$TMP_ROOT/cc/compiler-check.md"
+grep -Fq 'Official list for 0.8.20: FixtureBugOne, FixtureBugTwo' "$TMP_ROOT/cc/compiler-check.md"
+grep -Fq '0.8.99 is not in the official list (newest listed: 0.8.50)' "$TMP_ROOT/cc/compiler-check.md"
+grep -Fq 'Official list has no known bug for 0.8.50' "$TMP_ROOT/cc/compiler-check.md"
+bash "$SKILL_DIR/scripts/check-compiler.sh" "$TMP_ROOT/cc/contracts" "$TMP_ROOT/cc" >/dev/null
+grep -Fq 'not used: offline run; curated hints only' "$TMP_ROOT/cc/compiler-check.md"
+if grep -Fq 'FixtureBugOne' "$TMP_ROOT/cc/compiler-check.md"; then
+    printf 'Offline compiler check still reported the official list.\n' >&2
+    exit 1
+fi
+printf '%s\n' '["not", "a", "version", "map"]' > "$TMP_ROOT/cc/broken.json"
+SOLIDITY_BUGS_BY_VERSION_JSON="$TMP_ROOT/cc/broken.json" \
+    bash "$SKILL_DIR/scripts/check-compiler.sh" "$TMP_ROOT/cc/contracts" "$TMP_ROOT/cc" >/dev/null
+grep -Fq 'did not parse as a version map' "$TMP_ROOT/cc/compiler-check.md"
+
+# ---------------------------------------------------------------------------
+# Entry inventory: compiled artifacts when present, a labelled lower bound
+# otherwise; tests, interfaces and read-only functions are not entries.
+# ---------------------------------------------------------------------------
+mkdir -p "$TMP_ROOT/ei/src/test" "$TMP_ROOT/ei/ws" \
+    "$TMP_ROOT/ei/proj/out/Vault.sol" "$TMP_ROOT/ei/proj/out/IVault.sol" "$TMP_ROOT/ei/proj/out/Vault.t.sol"
+cat > "$TMP_ROOT/ei/src/Vault.sol" <<'SOL'
+// function commented(uint256 a) external {}
+contract Vault {
+    function deposit(uint256 a) external returns (uint256) {}
+    function totalAssets() public view returns (uint256) {}
+    function _move() internal {}
+    function setFee(
+        uint256 f
+    ) public onlyOwner {}
+    receive() external payable {}
+}
+SOL
+printf 'contract T { function testX() public {} }\n' > "$TMP_ROOT/ei/src/test/V.t.sol"
+printf 'module amm::pool {\n public fun swap() {}\n public(package) fun inner() {}\n entry fun claim() {}\n fun priv() {}\n}\n' \
+    > "$TMP_ROOT/ei/src/pool.move"
+bash "$SKILL_DIR/scripts/entry-inventory.sh" "$TMP_ROOT/ei/src" "$TMP_ROOT/ei/ws" >"$TMP_ROOT/ei/rows.md" 2>/dev/null
+grep -Fq 'Method: regex (LOWER BOUND' "$TMP_ROOT/ei/ws/entries.txt"
+for expected in 'Vault.deposit' 'Vault.setFee' 'Vault.receive()' 'amm::pool::swap' 'amm::pool::claim'; do
+    grep -Fxq "$expected" "$TMP_ROOT/ei/ws/entries.txt"
+done
+if grep -Eq 'totalAssets|_move|commented|testX|inner|priv' "$TMP_ROOT/ei/ws/entries.txt"; then
+    printf 'entry-inventory listed a read-only, internal, commented or test function.\n' >&2
+    exit 1
+fi
+grep -Fq '| Vault.deposit | UNEXAMINED | not yet examined |' "$TMP_ROOT/ei/rows.md"
+printf '%s\n' '{"abi":[{"type":"function","name":"deposit","inputs":[{"type":"uint256"},{"type":"tuple[]","components":[{"type":"address"},{"type":"uint8"}]}],"stateMutability":"nonpayable"},{"type":"function","name":"totalAssets","inputs":[],"stateMutability":"view"},{"type":"receive","stateMutability":"payable"}],"bytecode":{"object":"0x6080"},"metadata":{"settings":{"compilationTarget":{"src/Vault.sol":"Vault"}}}}' \
+    > "$TMP_ROOT/ei/proj/out/Vault.sol/Vault.json"
+printf '%s\n' '{"abi":[{"type":"function","name":"deposit","inputs":[],"stateMutability":"nonpayable"}],"bytecode":{"object":"0x"}}' \
+    > "$TMP_ROOT/ei/proj/out/IVault.sol/IVault.json"
+printf '%s\n' '{"abi":[{"type":"function","name":"testA","inputs":[],"stateMutability":"nonpayable"}],"bytecode":{"object":"0x60"},"metadata":{"settings":{"compilationTarget":{"test/Vault.t.sol":"VaultTest"}}}}' \
+    > "$TMP_ROOT/ei/proj/out/Vault.t.sol/VaultTest.json"
+bash "$SKILL_DIR/scripts/entry-inventory.sh" "$TMP_ROOT/ei/proj" "$TMP_ROOT/ei/ws" >/dev/null 2>&1
+grep -Fq 'Method: forge-abi' "$TMP_ROOT/ei/ws/entries.txt"
+grep -Fxq 'Vault.deposit(uint256,(address,uint8)[])' "$TMP_ROOT/ei/ws/entries.txt"
+grep -Fxq 'Vault.receive()' "$TMP_ROOT/ei/ws/entries.txt"
+test "$(grep -vc '^#' "$TMP_ROOT/ei/ws/entries.txt")" -eq 2
+test -n "$(find "$TMP_ROOT/ei/ws/tmp/entry-inventory" -type f -print | head -1)"
 
 bash "$SKILL_DIR/scripts/atlas-inventory.sh" \
     "$SKILL_DIR/templates/simulation" "$TMP_ROOT/atlas"

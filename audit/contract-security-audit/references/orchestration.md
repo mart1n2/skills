@@ -76,11 +76,19 @@ dedup: vs known issues F-NN, spec-recorded accepted risks, other candidates
 
 Then, separately: leads that could not be proved (`INCONCLUSIVE`, with the
 blocker), and surfaces checked and found sound, one line each with what the
-check ran against (`mock`, `fork` or deployed state). A third-party surface
+check ran against (`mock`, `fork` or deployed state). A sound line that rests
+on a refusal (a revert, a failed attempt) names the caller, role and state the
+check used, because that is all it shows. A third-party surface
 checked only against the project's own stand-in is reported as a lead with the
 missing fork check, not as sound. Unproven
 speculation goes only in the leads list. A candidate without a test that
 asserts the violated property is a lead.
+
+Last, the state-changing entries of its surface the hunter did not examine, by
+name, or "none". A hunter stops when its budget ends or a candidate absorbs
+it, and its report otherwise lists only what it looked at; without this list
+the main auditor cannot tell an examined entry from an unvisited one when
+reconciling coverage (`triage.md`, "Metrics and Closure").
 
 Two dedup rules the brief states explicitly, because hunters otherwise re-report
 them: an accepted risk recorded in the spec is not a finding unless the recorded

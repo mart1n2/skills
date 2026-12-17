@@ -345,6 +345,41 @@ Use any useful manual or automated technique. Common Solana tools include:
 
 **Build artifacts:** `anchor build` produces `target/deploy/<program>.so` and `target/idl/<program>.json`. For native (non-Anchor) programs, use `cargo build-sbf`. These artifacts may support tests, analysis, verification, or other methods.
 
+### 4.1 Protocol changes to check against the pinned target
+
+Brought up to 2026-12-17. The Solana Foundation's upgrade pages could not be
+read for this update, so consensus items rest on secondary reports; the
+runtime items come from the Agave changelog and feature-gate tracker
+(2026-12-14). Verify each against the cluster the target runs on.
+
+- **Alpenglow, first phase (Votor)** is reported live on mainnet since
+  2026-10-21: validator votes are no longer on-chain transactions and
+  finality is targeted at about 150 ms. The block-propagation phase (Rotor)
+  is not live. Programs, transactions and fees are reported unchanged.
+  Candidates sit off the program's own logic: anything that reads vote
+  accounts or vote transactions, and off-chain components (relayers, bridges,
+  bots) whose safety rests on a commitment level or a confirmation time.
+- **Slot duration** was reduced during 2026 (reports give different steps
+  between 400 ms and 200 ms). See `metrics-solana.md` § 3.4.
+- **Mainnet version floor** on 2026-12-14: Agave v4.4.1, Firedancer v26.10.6.
+  Two clients execute programs; a claim that depends on client behaviour
+  names the client.
+- **Pending on testnet, not on mainnet:** secp256r1 syscalls (SIMD-0565), a
+  big-integer `mod_exp` syscall (SIMD-0529), a rent change to lamports per
+  byte (SIMD-0437), removal of `ExtendProgram` from loader v3 (SIMD-0685), a
+  compute-optimised associated-token-account program (SIMD-0567). A hardcoded
+  rent-exempt minimum is a candidate once the rent change lands.
+- **Tooling:** `solana-program-test` is being removed in favour of Mollusk
+  (Agave 5.0, unreleased); `solana-test-validator` activates Alpenglow at
+  genesis from 4.5, so a local validator may not match an older cluster.
+- **Not established in this update:** compute-unit and transaction-size
+  limits, loader-v4, and the status of the p-token replacement for SPL Token.
+  Read them from the cluster's active feature set.
+
+Sources: [Agave feature-gate tracker](https://github.com/anza-xyz/agave/wiki/Feature-Gate-Tracker-Schedule),
+[Agave changelog](https://github.com/anza-xyz/agave/blob/master/CHANGELOG.md),
+[Solana upgrades](https://solana.com/upgrades).
+
 ---
 
 ## 5. Source acquisition (Phase 1, Solana)

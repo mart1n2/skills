@@ -70,7 +70,10 @@ dedup: vs known issues, spec-recorded accepted risks, your other candidates
 ```
 Then, separately: leads you could not prove (`INCONCLUSIVE`, with the exact
 blocker), and surfaces you checked and found sound (one line each, ending with
-what the check ran against: `mock`, `fork` or deployed state). A third-party
+what the check ran against: `mock`, `fork` or deployed state). Where a sound
+line rests on a refusal (a revert, a failed attempt), name the caller, role
+and state you used. A third-party
 surface you could check only against the project's stand-in goes in the leads
-list with the missing fork check. Be precise; no padding. Unproven speculation
-goes only in the leads list.
+list with the missing fork check. Last: the state-changing external entries of
+your surface you did not examine, by name, or "none". Be precise; no padding.
+Unproven speculation goes only in the leads list.

@@ -244,7 +244,10 @@ revision and link the replacement; keep one current canonical candidate status.
 
 An empty frontier can mean no work was seeded, all work is blocked, or a bound
 was hit. Before closure reconcile against the scoped surfaces and `coverage.md`,
-not just queue length. Finding acceptance still requires all triage gates and
+not just queue length. The search above is built to reach a goal: it converges
+on the branch that pays and records the paths it walked, not the entries it
+never visited. A verdict over a scope is a claim about every entry, so it is
+checked against the scope's entry list (`triage.md`, "Metrics and Closure"). Finding acceptance still requires all triage gates and
 independent review; release requires human sign-off. Material unresolved work
 prevents a clean verdict and must appear in limitations.
 
@@ -257,3 +260,4 @@ claim of higher vulnerability recall.
 
 - H. Penny Nii, [The Blackboard Model of Problem Solving](https://ojs.aaai.org/aimagazine/index.php/aimagazine/article/view/537), 1986.
 - Johnson and Hayes-Roth, [Integrating Diverse Reasoning Methods in BB1](https://cdn.aaai.org/AAAI/1987/AAAI87-006.pdf), 1987.
+- [Cairn](https://github.com/oritera/Cairn), a fact-intent blackboard for goal-reaching search; its author's 2026-12 account of where such a graph falls short on coverage tasks (no record of the unvisited set, completion judged by the planner) is the source of the entry-list reconciliation.

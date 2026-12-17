@@ -122,6 +122,13 @@ effects for the pinned target.
   timelock is one possible control, not a universal requirement.
 - If checkpoints are intended, verify every mint/burn/transfer/delegation path
   updates them consistently.
+- **Price of control.** Compare what a passing majority costs to buy or borrow
+  on the open market (float, pool depth, quorum as a share of circulating
+  supply) with what one executed proposal controls. Check whether propose, vote
+  and execute can land in one transaction or before anyone can react.
+  *DefiLlama (2026):* TermFinance Vaults $8.5M and Token of Power $1.6M
+  (majority of a thinly held token bought, then a draining proposal passed);
+  X100 $4.8M (flash-loaned seats, proposal executed in the same transaction).
 
 ### 2.4 Authorization Anti-Patterns
 
@@ -134,6 +141,13 @@ effects for the pinned target.
   root setter; absence of a specific timelock/multisig design is not itself a
   finding.
   *DefiLlama:* "updateMerkleRoot Access Control Exploit".
+- **Authority read from an argument.** A permission checked against an address
+  the caller supplies (a delegate, owner or account parameter) authenticates
+  nobody. Trace each check back to `msg.sender` or a verified signature, in
+  modules and plug-ins that act on other accounts as well as in the core.
+  *DefiLlama (2026):* New Market Trading $4.0M (a Safe module validated a
+  caller-supplied delegate across 88 Safes); Crypto DAO $8.2M (unprotected
+  `exec` on the vault).
 
 ### 2.5 Hook / Callback Access Control
 
@@ -296,6 +310,13 @@ may be produced by any discovery method.
   whitelist is one possible restriction; the finding is the reachable
   unauthorized effect, not genericity alone.
   *DefiLlama:* LI.FI; "Router Exploit" ×4; "Router Exploit via Infinite Approvals"; "Arbitrary External Call" ×2; "Unvalidated call data exploit"; Matcha $13.4M.
+- **Caller-supplied swap data.** Where a vault or strategy forwards
+  aggregator calldata chosen by the caller, check what it verifies afterwards:
+  that the approved input was spent, that the output arrived, and that no
+  allowance to the router is left standing.
+  *DefiLlama (2026):* K3 Capital $3.4M (swap data that did not spend the
+  approved collateral raised the share price; leftover router approvals
+  returned the collateral).
 
 ### 5.4 Token Approval Hygiene
 
@@ -305,6 +326,9 @@ may be produced by any discovery method.
 - Compare one-shot, bounded, Permit2, permit, and other flows against the exact
   threat model rather than treating one mechanism as universally preferred.
   *DefiLlama:* "Token approval exploit" ×2; "Unlimited Approval Exploit"; "Unchecked FlashLoan Approve Exploit".
+  *DefiLlama (2026):* Limit Break Payment Processor $1.8M (users' standing
+  approvals spent without a purchase; one version could not be paused);
+  JaredFromSubway $7.5M (a bot approved attacker-deployed tokens over weeks).
 
 ### 5.5 Gas Considerations
 
@@ -350,6 +374,12 @@ API shape never determines severity. A familiar feed can be misconfigured and a
 pool read can be safely bounded; severity follows verified impact on the pinned
 target.
 
+*DefiLlama (2026):* Moonwell $8.7M (spot price of an illiquid listed
+collateral); Bonzo Lend $9.1M (a fabricated price pushed into a push-model
+feed: who may write the feed is part of the oracle); Papertrade $1.3M
+(instantaneous order-book midpoint, no window or deviation bound); 42DAO $0.9M
+(no floor or drawdown limit on a fed price).
+
 ### 6.2 Chainlink Integration Checks
 
 - `updatedAt > block.timestamp - maxStaleness` enforced (heartbeat-aware)
@@ -372,6 +402,15 @@ There is no universal safe window or TVL threshold. For the pinned pool and targ
 - If `balanceOf(address(this))` feeds price or accounting, verify whether donations, rebases, fees, and direct transfers are intended inputs. Raw balance and internal ledgers can each be correct or wrong; define and test their reconciliation and surplus/deficit semantics
 - Sync mechanism (`skim` / `sync`) not exploitable by repeated donation
   *DefiLlama:* "Donation Attack" ×3; "Flashloan Donate Function Logic Exploit" ×5; Sonne $20M; Euler V1 $197M; "Rounding Donation Attack"; "Donate Negative Amounts Hack"; Venus Core Pool $3.7M.
+  *DefiLlama (2026):* Tectonic $124.5M (direct transfers into a cToken-style
+  market raised its exchange rate under a recursively leveraged position in
+  the same asset).
+- **Impaired assets still counted at par.** A vault whose NAV sums positions
+  at their reported value keeps paying out against an asset that has already
+  lost value elsewhere. Check how an impaired or frozen position leaves
+  `totalAssets`, and whether transferring such a position in raises it.
+  *DefiLlama (2026):* Lazy Summer $6.0M (an impaired third-party vault stayed
+  in NAV; its tokens were transferred in and redeemed at the inflated price).
 
 ### 6.5 Derived Value & Vault Share Pricing
 
@@ -423,6 +462,12 @@ There is no universal safe window or TVL threshold. For the pinned pool and targ
   than a library-name check.
 - Review each relevant `unchecked { ... }` path and prove its bounds or show
   that overflow cannot violate the claimed invariant.
+- **Narrowing casts.** An explicit downcast truncates silently under every
+  compiler version. For each cast on a balance, debt or price, find the input
+  that reaches the type's limit, including values assembled from several
+  positions.
+  *DefiLlama (2026):* Notional $1.7M (a debt of exactly 2^128 cast to
+  `uint128` read as zero in the collateral check).
 
 ### 7.2 Rounding Direction
 
@@ -507,6 +552,19 @@ For each user-callable value-moving function, write down preconditions and postc
 - Empty proof rejected
 - ZK verifier configured with correct verification key
   *DefiLlama:* Kelp $293M (LayerZero OFT); Nomad $190M; Orbit Bridge $81.7M; "Fake Proof Spam"; "Fake State Proof"; "Oracle Message Spoofing"; "False Peer Exploit"; "Fake Bridge Address"; "misconfigured Groth16 verifier".
+- A valid proof or signature says the message is authentic, not that its
+  amounts are backed: reconcile what is released against what was locked or
+  burned on the other side.
+- A consumed message, hash or root is marked spent on every path that accepts
+  it, and an escape hatch or fallback path validates as much as the main one.
+  *DefiLlama (2026):* Verus-Ethereum Bridge $11.5M and $7.5M (payload passed
+  every cryptographic check with no amount reconciliation; exploited again 66
+  days later, unpatched); Aztec Connect $2.1M and $2.0M (proof not bound to the
+  L1 state update; escape-hatch validation incomplete); zkLink Nova $0.8M (an
+  authenticated message hash was not cleared and was replayed through a public
+  relayer); Payy $1.8M (a withdrawal users cannot produce through the public
+  circuits entered a batch through the operator's own prover); Taiko $1.7M (a
+  leaked enclave signing key forged proofs).
 
 ### 9.4 EIP-7702 Delegation (2024–)
 
@@ -526,6 +584,9 @@ For each user-callable value-moving function, write down preconditions and postc
   with attacker-shaped data. Any discarded success flag on an external call in
   an authentication path is a candidate until disproved; "the attacker would
   need contrived return data" is a hypothesis to test, not a dismissal.
+  *DefiLlama (2026):* Gnosis Pay $1.5M (an ERC-1271 check in Zodiac modules
+  did not validate that the call succeeded; 5,281 wallets); Bebop $5.3M
+  (settlement-contract signature validation; no detail in the record).
 
 ### 9.6 Proof-Gated Pools
 
@@ -597,7 +658,15 @@ For each user-callable value-moving function, write down preconditions and postc
 ## 12. Architecture-Level Candidate Signals
 
 - For reachable `selfdestruct`, use the target fork semantics and prove the
-  value/code/liveness consequence.
+  value/code/liveness consequence. On an EVM chain other than Ethereum these
+  semantics and the native-balance accounting behind them are the chain's own.
+  *DefiLlama (2026):* ApeChain $9.9M (a CREATE2/SELFDESTRUCT loop inflated the
+  native balance on the chain; the unbacked tokens were bridged out against
+  real ones).
+- A deprecated contract, version or data format that is still callable and
+  still holds funds or approvals is live code.
+  *DefiLlama (2026):* Transit Finance $1.9M (a contract discontinued in 2022);
+  Hinkal $0.8M (a deprecated note format skipped proof verification).
 - Review inline assembly according to the state, memory, call and compiler
   semantics it affects; validation may use any sound method.
 - If `block.timestamp` / `blockhash` influences an unpredictable choice,
@@ -609,6 +678,57 @@ For each user-callable value-moving function, write down preconditions and postc
 - For recursive `delegatecall` or `CREATE2` address reuse, establish the actual
   code/storage identity confusion and reachable effect rather than assuming it.
   *DefiLlama:* "Sybil Attack with CREATE2 Addresses".
+
+### 12.1 Protocol upgrades to check against the pinned target
+
+Fork rules are part of the target. State which fork each piece of evidence ran
+under, and for code that will be live across an upgrade, which rule set the
+claim holds for. Brought up to 2026-12-17; the status lines age fastest.
+
+**Live on Ethereum mainnet: Fusaka** (December 2025; from general knowledge, not
+re-read for this update): a per-transaction gas cap near 16.7M (EIP-7825)
+that bounds any single-transaction batch or migration, MODEXP input bounds and
+repricing (EIP-7823, EIP-7883), the `CLZ` opcode (EIP-7939) and a secp256r1
+precompile (EIP-7951).
+
+**Upcoming, not live on Ethereum mainnet: Glamsterdam.** As of 2026-12-17 it
+runs only on testnets (Sepolia since 2026-10-06, Hoodi scheduled for
+2026-12-15); the Ethereum Foundation's 2026-12-01 post lists the mainnet date
+as not decided, and a third-party 2027-01-26 target is unconfirmed. Nothing
+below applies to a mainnet deployment today. It matters for code that will
+still be live when the fork activates, and for tests run on those testnets. Other EVM
+chains adopt it on their own schedule or not at all. Twenty EIPs
+(EIP-7773). Those a contract can observe, as summarised by a third-party
+guide and not checked here against the EIP texts:
+
+- **State-creation and state-access repricing** (EIP-2780, EIP-8037,
+  EIP-8038). A transfer that creates an account, a first write to a storage
+  slot and deployed code cost several times more; first account access costs
+  more. The Foundation's own warning: contracts that rely on fixed gas
+  stipends, hardcoded gas limits or assumptions about remaining gas may need
+  changes, and a review found projects relying on invariants these EIPs
+  break. Candidates: `call{gas: N}` and `transfer`/`send` to an address that
+  may not exist yet, gas-bounded loops and callbacks, `gasleft()` checks,
+  relayers and keepers with fixed gas limits, a liveness path that must fit a
+  block.
+- **ETH transfers emit a log** (EIP-7708) from a system address with the
+  ERC-20 `Transfer` topic. Off-chain components that filter that topic without
+  an emitting address (bots, bridges, accounting) start matching ETH movement.
+- **SELFDESTRUCT no longer burns** (EIP-8246): a contract destroying itself
+  in its creation transaction with itself as beneficiary keeps its balance.
+- **Contract size limit** 24 KiB to 64 KiB, initcode 48 KiB to 128 KiB
+  (EIP-7954). Code built to the new limit does not deploy where the old one
+  holds.
+- **New opcodes** `SLOTNUM` (EIP-7843) and `SWAPN`/`DUPN`/`EXCHANGE`
+  (EIP-8024): as with `PUSH0`, match the compiler's target to the deployment
+  chain.
+- Calldata floor and access-list costs rise (EIP-7976, EIP-7981); a
+  protocol-level deterministic factory (EIP-7997).
+
+Sources: [Ethereum Foundation, 2026-12-01](https://blog.ethereum.org/2026/12/01/glamsterdam-hoodi-reschedule),
+[EIP-7773](https://eips.ethereum.org/EIPS/eip-7773),
+[Chainstack guide](https://docs.chainstack.com/docs/ethereum-glamsterdam-upgrade).
+Read the EIP text before relying on a number.
 
 ---
 
@@ -815,5 +935,10 @@ coverage, detection-rate, frequency-ranking, or aggregate-loss claim.
 - **Compiler advisories:** Solidity GitHub Security Advisories, Vyper GitHub Security
 - **PoC simulation:** Foundry `forge test --fork-url` against mainnet RPC
 
-**Historical pointer snapshot:** 2026-05-12. Re-verify individual references
-against primary sources before use; do not infer current frequencies from it.
+**Brought up to:** 2026-12-16, from the DefiLlama hacks dataset
+(https://defillama.com/hacks). Entries marked *DefiLlama (2026)* were added
+from that dataset's own descriptions; their primary post-mortems were not read,
+so each is a search lead to verify, like every other pointer here. To bring
+the catalog further up to date, run `scripts/refresh-hacks.sh 2026-12-16` and
+fold in what the delta shows; there is no schedule. Do not infer current
+frequencies from the pointers.
