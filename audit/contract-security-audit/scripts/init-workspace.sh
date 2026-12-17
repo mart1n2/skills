@@ -331,7 +331,7 @@ fi
 
 # Mutate the filesystem only after protocol, alias, support, and split-brain
 # checks have passed. Unsupported input must not leave a partial workspace.
-mkdir -p "$WORKSPACE"/{contracts,poc,evidence,tmp,reports,atlas,triage}
+mkdir -p "$WORKSPACE"/{contracts,poc,evidence,tmp,reports,atlas,triage,agents}
 mkdir -p "$WORKSPACE/triage"/{candidates,reproducers,validation}
 mkdir -p audits
 
@@ -361,6 +361,7 @@ Profile: $PROFILE — $PROFILE_NOTE
 - atlas/           — optional reachability-scaffold output
 - model.md         — optional invariant/state/trust scaffold or links to equivalent evidence
 - triage/          — candidate registry, known-issue ledger, verification manifests, independent validation
+- agents/          — every sub-agent's final report, verbatim, saved before it is reconciled
 - findings.md      — evidence-closed, independently validated findings; human sign-off is added before reporting
 - coverage.md      — closure ledger; every open row is a reported limitation
 
@@ -539,6 +540,7 @@ EOF
 - Mechanism and reachability evidence: TBD
 - Claimed impact / success criterion: TBD
 - Falsification / control: TBD
+- Siblings checked: N/A <!-- other entry points, adapters, markets or mirror operations checked for the same pattern and the result for each -->
 - Verification manifest: triage/reproducers/C-NN.md
 - Dedup key: TBD <!-- root-cause|invariant|sink, three non-empty segments, e.g. missing-check|asset-conservation|withdrawal -->
 - Known-issue search: TBD <!-- which sources were searched and what they returned: this engagement's ledger and candidates; spec-recorded accepted risks; prior audits (scope sections, docs-site /audits); GitHub Security Advisories, vendor blog, security.txt, Immunefi; web search for post-mortem/exploit/advisory (24 months); lockfile vs patch date; deployed vs fixed version -->
@@ -668,6 +670,7 @@ Each finding:
 - Target locator: <source line, bytecode range, instruction, transaction, object version, model obligation, or other exact locator>
 - Reachability chain / evidence: <entry sequence → effect, with code/model/evidence refs>
 - Mechanism: <evidence-backed mechanism, state transition, or violated proof obligation>
+- Siblings checked: <sibling functions/adapters/markets checked for the same pattern and their results, or none — retester checks the fix reached each>
 - Invariant violated: <explicit safety/economic property; model.md ID when used>
 - Original severity: <engagement or bug-bounty taxonomy label; Critical/High require an asset-loss consequence; never rewrite because of remediation>
 - Current remediation status: Open / Fixed - Verified / Partially Fixed / Acknowledged / Risk Accepted / Not Yet Retested
@@ -703,6 +706,19 @@ COVERAGE_IS_NEW=1
 > Before a verdict, reconcile the rows against the scope's state-changing
 > external entries: an entry no row examined is named as unexamined and its
 > surface is PARTIAL.
+> A COVERED row points at what a reviewer can open or re-run for the no-issue
+> part of the surface: a test and its log, an evidence or agents/ path, or a
+> file:line derivation. IDs of defects found are not that evidence, and neither
+> is "code reading" or a bare source filename on its own. Do not write filler
+> tests on clean logic solely to avoid PARTIAL: reuse existing suite logs or
+> file:line derivations, and reserve PARTIAL for honestly unrun surfaces. A
+> deployment or operations script counts as covered only once it has been run
+> (fork, local network or dry run against the target configuration); a
+> third-party integration, only once exercised against the protocol itself.
+> Read but not run: PARTIAL.
+> Coverage rules: 2026-12 (the checker enforces the lines above and the
+> Operational Flows, Entry Reconciliation, Leads and Carried From Prior Reviews
+> tables; keep this line)
 > Keep the two `##` headings below verbatim; the final gate requires numeric
 > counts that reconcile to the workspace (Reviewed + Open = Expected) and does
 > not accept none, N/A or TBD in any cell.
@@ -759,6 +775,32 @@ COVERAGE_IS_NEW=1
 | Entry (contract.function / instruction) | Status | Coverage row, or why not examined |
 |------------------------------------------|--------|------------------------------------|
 | TBD | UNEXAMINED | TBD |
+
+## Leads
+
+> One row per lead any agent reported (hunters, validators, retesters, the
+> main auditor): an observed discrepancy with a locator that is not yet a
+> candidate. Copy them from the retained agent reports in agents/. A final
+> report needs a disposition on every row: PROMOTED C-NN, CLOSED (with the
+> evidence that resolves it), JOINED (with the task it went to), DUPLICATE,
+> or LIMITATION (carried into the report). OPEN is allowed while the audit
+> runs. No lead at all: one NOT-APPLICABLE row saying so.
+
+| ID | Observation and locator | Raised by | Disposition | Evidence or reason |
+|----|-------------------------|-----------|-------------|--------------------|
+| TBD | TBD | TBD | OPEN | TBD |
+
+## Carried From Prior Reviews
+
+> Every PARTIAL or OPEN row, residual blind spot, open assumption and lead not
+> closed by an earlier review of this target is work for this one, whatever
+> its profile: one row each, with CLOSED (and the evidence), FINDING F-NN,
+> STILL-OPEN (reported again as a limitation) or NOT-APPLICABLE (the code is
+> gone). A first review of the target keeps one NOT-APPLICABLE row saying so.
+
+| Item (prior workspace and row) | Kind | Disposition | Evidence or reason |
+|--------------------------------|------|-------------|--------------------|
+| TBD | TBD | STILL-OPEN | TBD |
 
 ## Candidate Limitations
 

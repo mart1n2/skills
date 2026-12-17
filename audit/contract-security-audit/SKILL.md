@@ -165,7 +165,7 @@ routes; a catalog match is precedent, never proof.
 | 9. Severity calibration (I) | provisional candidate impact assessment; final finding calibration after report-preparation review | main |
 | 10. Report preparation + sign-off | independent validation of selected candidates, record passing findings, human sign-off, then internal report under `reports/` | independent validator + human + main |
 
-Track closure throughout in `audit-workspace/{protocol}/coverage.md`; an unresolved row is a limitation, never a pass. A `COVERED` row states the grade of its evidence (`mock`, `fork` or deployed state); a third-party surface exercised only against the project's own stand-ins is `PARTIAL`. An operation that completes in several transactions sequenced off chain (bot, keeper, runbook) is listed there as a flow and is `COVERED` only when one reviewer followed it end to end (`references/triage.md`, "Metrics and Closure").
+Track closure throughout in `audit-workspace/{protocol}/coverage.md`; an unresolved row is a limitation, never a pass. A `COVERED` row states the grade of its evidence (`mock`, `fork` or deployed state); a third-party surface exercised only against the project's own stand-ins is `PARTIAL`. An operation that completes in several transactions sequenced off chain (bot, keeper, runbook) is listed there as a flow and is `COVERED` only when one reviewer followed it end to end. A `COVERED` row names evidence a reviewer can open (a test and log, an evidence path, or a file:line derivation); a deployment script or integration is covered once run, not once read. Every lead gets a disposition in the "Leads" table, and everything an earlier review of the target left open is taken up in "Carried From Prior Reviews" (`references/triage.md`, "Metrics and Closure"). Save each sub-agent's final report verbatim under `agents/` before reconciling it.
 
 ### Workspace Data Retention
 
@@ -898,6 +898,8 @@ human with the final findings and only the unresolved anomalies meeting the
 human-review criteria in `goal-directed-search.md`. Do not fabricate validation
 if a reviewer is unavailable. Ordinary
 search may continue; issuance of the affected report waits for this review.
+Run `triage-check.sh --report` on the workspace before the report leaves it:
+past reports went out with `coverage.md` still a template.
 
 Reporting is the human gate. Before building any report, a human auditor records
 the acceptance decision, final severity, and disclosure decision for every recorded

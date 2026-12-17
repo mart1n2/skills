@@ -154,6 +154,10 @@ verification.
 - **Falsification / control:** a meaningful negative control, counterexample
   search, proof-obligation challenge, or a reason a particular control is not
   applicable.
+- **Siblings checked:** the other entry points that read or write the same
+  state, the other adapters or markets built the same way, or the mirror
+  operation checked for the same pattern, with the result for each (carried
+  into `findings.md` so retesting checks the fix reached them).
 - **Verification manifest:** path, method, exact command or review procedure,
   prerequisites/assumptions, pinned target/state, expected result, and artifacts.
 - **Dedup key:** canonical `root-cause|invariant|sink` key and known-issue search
@@ -601,6 +605,28 @@ stand-in compared with the protocol's source, or a fork test that asserts what
 the protocol recorded). A blanket limitation elsewhere in the file does not
 lift such a row to `COVERED`.
 
+**A `COVERED` row points at evidence a reviewer can open.** The row names, for
+the no-issue part of its surface, a test and its log, an evidence or `agents/`
+path, or a `file:line` derivation. IDs of the defects found on the surface
+evidence those defects, not the rest of it; "code reading", "reviewed", or a
+bare source filename on its own is a statement, not evidence. Do not divert
+search effort into writing filler tests on clean logic solely to turn `PARTIAL`
+into `COVERED`: existing test-suite logs, `file:line` derivations, and retained
+`agents/` reports satisfy the rule for ordinary logic, while `PARTIAL` is the
+honest status whenever a surface was not exercised further. In two targets
+audited seven times each, 35 of the 65 findings of later rounds sat in code an
+earlier round had in scope, most of them under a `COVERED` row whose evidence
+was source review or mocks.
+
+**Deployment scripts and integrations are covered by running them.** A
+deployment, migration or operations script is `COVERED` only once it has run
+against the target configuration (a fork, a local network or a dry run) and
+the run's result was checked; a third-party integration only once it was
+exercised against the protocol itself (its source compared with any
+stand-in, or a fork). Read but not run is `PARTIAL`. These two kinds made up
+21 of the 35 misses above, and the later rounds found them by running the
+scripts and forking the protocols.
+
 **Coverage is reconciled against a list the audit did not choose.** The rows
 of the coverage table are the surfaces the audit selected, so a table whose
 rows are all `COVERED` says nothing about what was never selected. Before a
@@ -637,6 +663,27 @@ step assumes about it. Steps each found sound inside their own surface make
 the row `PARTIAL`. The checker cannot know whether the list is complete; it
 rejects an empty or placeholder table, and a target with no such operation
 says so in one `NOT-APPLICABLE` row with the reason.
+
+**Take up what an earlier review left open.** Every `PARTIAL` or `OPEN` row,
+residual blind spot, open assumption and unclosed lead of an earlier review of
+the same target is work for the next one, whatever its profile, and gets a
+row in "Carried From Prior Reviews" with its disposition. A blind spot written
+down and never revisited is how the one High among those misses survived
+(an integration "reviewed by source only").
+
+**Every lead gets a disposition.** Leads from every agent go into the "Leads"
+table of `coverage.md` and end as promoted to a candidate, closed with the
+evidence that resolves them, joined into a task, a duplicate, or a reported
+limitation. A lead that simply stops being mentioned is the failure this
+prevents: in one audit about twenty leads had no recorded fate, and two of
+them later turned out to share the root cause of a Medium finding.
+
+**A defect has siblings.** When a candidate or a fix concerns one function,
+the same pattern in its siblings (the other entry points that read or write
+the same state, the other adapters or markets built the same way, the
+mirror operation) is part of the claim: the producer lists the siblings
+checked, and a retest checks that the fix reached them. Three of the 35 misses
+were siblings of something the earlier round had looked at.
 
 **Record what an earlier review missed.** When a defect surfaces in a surface a
 prior audit of the same target marked `COVERED`, the next workspace records the

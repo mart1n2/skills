@@ -911,6 +911,18 @@ mv "$TMP_ROOT/audit-workspace/evm-demo/README.md.model-valid" \
         fi
     done
 )
+if grep -En 'forge |\.t\.sol|--cache-path' "$SKILL_DIR/templates/briefs/"*.md | grep -v 'e\.g\. EVM' >/dev/null; then
+    printf 'A role brief carries EVM-only build or test instructions.\n' >&2
+    exit 1
+fi
+for brief_field in CHAIN_REFERENCES BUILD_COMMAND_WITH_OWN_OUTPUT_DIRS; do
+    for brief in hunter validator retester; do
+        grep -Fq "{{$brief_field}}" "$SKILL_DIR/templates/briefs/$brief.md"
+    done
+done
+for hunter_section in 'Properties the model lacks' 'Not examined' 'siblings checked' 'TARGET_LOCK_OR_NONE' 'CARRIED_ITEMS_OR_NONE' 'W/agents/'; do
+    grep -Fq "$hunter_section" "$SKILL_DIR/templates/briefs/hunter.md"
+done
 for stellar_file in references/playbook-stellar.md references/metrics-stellar.md \
     templates/stellar/README.md templates/stellar/exploit_auth_and_amount.rs \
     templates/stellar/snapshot_replay.sh; do
@@ -2055,7 +2067,94 @@ else
         'entries are UNEXAMINED while no method-defined coverage row is PARTIAL or OPEN'
 fi
 rm -f "$DEMO_WS/entries.txt"
+# Regression: Entry Reconciliation table present while entries.txt is absent
+# must not misread coverage.md itself as entries.txt.
+set_entry_rows \
+    '| Fixture.* | NOT-APPLICABLE | the fixture lists no entries |'
+bash "$SKILL_DIR/scripts/triage-check.sh" --report "$DEMO_WS" >/dev/null
 mv "$DEMO_WS/coverage.md.entries" "$DEMO_WS/coverage.md"
+bash "$SKILL_DIR/scripts/triage-check.sh" --report "$DEMO_WS" >/dev/null
+
+# Coverage rules of 2026-12 (workspaces that carry the marker line): COVERED
+# rows point at openable evidence, every lead has a disposition, and items
+# left open by earlier reviews are taken up.
+cp "$DEMO_WS/coverage.md" "$DEMO_WS/coverage.md.rules"
+set_rules_coverage() {
+    # $1: evidence cell of the fixture's COVERED row; $2: lead disposition;
+    # $3: include the carried table (yes|no); $4: carried disposition (default NOT-APPLICABLE);
+    # $5: lead ID (default L-01); $6: include operational flows (yes|no, default yes)
+    local carried_disp="${4:-NOT-APPLICABLE}"
+    local lead_id="${5:-L-01}"
+    local include_flows="${6:-yes}"
+    {
+        sed "s#| Fixture contract security obligations | COVERED | [^|]* |#| Fixture contract security obligations | COVERED | $1 |#" \
+            "$DEMO_WS/coverage.md.rules"
+        printf '\n> Coverage rules: 2026-12 (test fixture)\n'
+        if [ "$include_flows" = yes ]; then
+            printf '\n## Operational Flows\n\n| Flow (spec or runbook ID) | Steps (actor -> contract.function -> state left behind) | Status | Owner and evidence | Residual blind spots / limitation |\n|---|---|---|---|---|\n'
+            printf '| Single-contract fixture | no operation takes more than one transaction | NOT-APPLICABLE | fixture has one contract and no bot or runbook | no residual blind spot identified in this fixture |\n'
+        fi
+        printf '\n## Entry Reconciliation\n\n| Entry | Status | Coverage row, or why not examined |\n|---|---|---|\n'
+        printf '| Fixture.* | NOT-APPLICABLE | the fixture lists no entries |\n'
+        printf '\n## Leads\n\n| ID | Observation and locator | Raised by | Disposition | Evidence or reason |\n|---|---|---|---|---|\n'
+        printf '| %s | rounding in Fixture.sol:12 | fixture hunter | %s | evidence/fixture-lead.log shows the rounding favours the vault |\n' "$lead_id" "$2"
+        if [ "$3" = yes ]; then
+            printf '\n## Carried From Prior Reviews\n\n| Item (prior workspace and row) | Kind | Disposition | Evidence or reason |\n|---|---|---|---|\n'
+            printf '| this target | first review | %s | first review of this fixture target |\n' "$carried_disp"
+        fi
+    } > "$DEMO_WS/coverage.md"
+}
+set_rules_coverage 'test_Audit_FixtureSound in evidence/fixture-sound.log (mock)' 'CLOSED' yes
+bash "$SKILL_DIR/scripts/triage-check.sh" --report "$DEMO_WS" >/dev/null
+set_rules_coverage 'derivation at Fixture.sol:40 (mock)' 'PROMOTED C-02' yes 'FINDING F-01'
+bash "$SKILL_DIR/scripts/triage-check.sh" --report "$DEMO_WS" >/dev/null
+set_rules_coverage 'agents/hunter-fixture.md (mock)' 'CLOSED' yes
+bash "$SKILL_DIR/scripts/triage-check.sh" --report "$DEMO_WS" >/dev/null
+set_rules_coverage 'derivation at vault-core.cairo:88 (mock)' 'CLOSED' yes
+bash "$SKILL_DIR/scripts/triage-check.sh" --report "$DEMO_WS" >/dev/null
+set_rules_coverage 'code reading' 'CLOSED' yes
+expect_gate_failure 'A prose-only COVERED row unexpectedly passed under the 2026-12 rules.' \
+    'COVERED surface Fixture contract security obligations cites nothing a reviewer can open'
+set_rules_coverage 'code reading (mock/fork)' 'CLOSED' yes
+expect_gate_failure 'Prose with a slash unexpectedly passed as an evidence path.' \
+    'cites nothing a reviewer can open'
+set_rules_coverage 'code reading (latest/fork)' 'CLOSED' yes
+expect_gate_failure 'Prose with a test/-suffix word unexpectedly passed as a path.' \
+    'cites nothing a reviewer can open'
+set_rules_coverage 'code reading of Fixture.sol' 'CLOSED' yes
+expect_gate_failure 'A bare source filename without line number unexpectedly passed as evidence.' \
+    'cites nothing a reviewer can open'
+set_rules_coverage 'read Deploy.s.sol' 'CLOSED' yes
+expect_gate_failure 'A bare script filename without run log unexpectedly passed as evidence.' \
+    'cites nothing a reviewer can open'
+set_rules_coverage 'contracts/scripts read' 'CLOSED' yes
+expect_gate_failure 'Prose with contracts/scripts unexpectedly passed as an evidence path.' \
+    'cites nothing a reviewer can open'
+set_rules_coverage 'C-02, F-01 found' 'CLOSED' yes
+expect_gate_failure 'A COVERED row citing only defect IDs unexpectedly passed.' \
+    'cites nothing a reviewer can open'
+set_rules_coverage 'test_Audit_FixtureSound in evidence/fixture-sound.log (mock)' 'OPEN' yes
+expect_gate_failure 'An open lead unexpectedly passed the final gate.' \
+    'lead L-01 has disposition OPEN'
+set_rules_coverage 'test_Audit_FixtureSound in evidence/fixture-sound.log (mock)' 'CLOSED' yes 'NOT-APPLICABLE' 'TBD'
+expect_gate_failure 'A placeholder lead ID unexpectedly passed the final gate.' \
+    'lead row has missing or placeholder ID'
+set_rules_coverage 'test_Audit_FixtureSound in evidence/fixture-sound.log (mock)' 'PROMOTED TBD' yes
+expect_gate_failure 'A lead with PROMOTED TBD unexpectedly passed the final gate.' \
+    'lead L-01 has disposition PROMOTED TBD'
+set_rules_coverage 'test_Audit_FixtureSound in evidence/fixture-sound.log (mock)' 'PROMOTED C-99' yes
+expect_gate_failure 'A lead referencing an unknown candidate unexpectedly passed.' \
+    'lead L-01 references unknown candidate C-99'
+set_rules_coverage 'test_Audit_FixtureSound in evidence/fixture-sound.log (mock)' 'CLOSED' yes 'FINDING F-99'
+expect_gate_failure 'A carried item referencing an unknown finding unexpectedly passed.' \
+    'carried item this target references unknown finding F-99'
+set_rules_coverage 'test_Audit_FixtureSound in evidence/fixture-sound.log (mock)' 'CLOSED' no
+expect_gate_failure 'A missing carried-from-prior-reviews table unexpectedly passed.' \
+    "the '## Carried From Prior Reviews' table is required"
+set_rules_coverage 'test_Audit_FixtureSound in evidence/fixture-sound.log (mock)' 'CLOSED' yes 'NOT-APPLICABLE' 'L-01' no
+expect_gate_failure 'A missing operational-flows table under 2026-12 rules unexpectedly passed.' \
+    "the '## Operational Flows' table is required"
+mv "$DEMO_WS/coverage.md.rules" "$DEMO_WS/coverage.md"
 bash "$SKILL_DIR/scripts/triage-check.sh" --report "$DEMO_WS" >/dev/null
 
 # --run-poc tests the proof, not its record: a manifest's Rerun command must
@@ -2294,6 +2393,10 @@ fi
     for profile in design pre-deploy delta deployed external; do
         test "$(grep -c '^## Operational Flows$' "audit-workspace/prof-$profile/coverage.md")" -eq 1
         test "$(grep -c '^## Entry Reconciliation$' "audit-workspace/prof-$profile/coverage.md")" -eq 1
+        test "$(grep -c '^## Leads$' "audit-workspace/prof-$profile/coverage.md")" -eq 1
+        test "$(grep -c '^## Carried From Prior Reviews$' "audit-workspace/prof-$profile/coverage.md")" -eq 1
+        grep -Eq '^> Coverage rules: 2026-12' "audit-workspace/prof-$profile/coverage.md"
+        test -d "audit-workspace/prof-$profile/agents"
     done
     grep -Fq '## Deployment Reconciliation' audit-workspace/prof-external/target-lock.md
     ! grep -Fq '## Deployment Reconciliation' audit-workspace/prof-pre-deploy/target-lock.md

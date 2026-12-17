@@ -78,7 +78,10 @@ assumption, and (3) a discriminating next check or a precise missing fact. The
 impact may be unknown; label it unknown rather than inventing an exploit. Strange
 naming, novelty, a catalog match, or an agent's unease alone is insufficient.
 
-Use an ordinary `LEAD` task block in `search.md`, not another mandatory registry.
+Work a lead in an ordinary `LEAD` task block in `search.md`; its final
+disposition goes in the "Leads" table of `coverage.md`, the one place every
+agent's leads are listed and closed (`triage.md`, "Every lead gets a
+disposition").
 Separate the observation from the interpretation; record the best benign
 explanation, what would distinguish it, and links to prior attempts. Large logs
 stay in evidence files. A specific unresolved contradiction can be worth retaining
@@ -224,7 +227,11 @@ closed coverage item states the grade of its no-issue evidence, and a
 third-party surface exercised only against the project's own stand-ins closes
 as `PARTIAL` (`triage.md`, "Metrics and Closure"). An operation sequenced off
 chain across several transactions closes as a flow of its own, followed end to
-end by one reviewer, not as the sum of its steps' surfaces.
+end by one reviewer, not as the sum of its steps' surfaces. Treat `PARTIAL` as
+an honest coverage signal, not a failure: do not divert search budget into
+writing filler tests for clean surfaces solely to mark them `COVERED` when an
+existing suite log or `file:line` derivation suffices or when higher-value
+attack paths remain open.
 
 ## 7. Resume and completion
 
